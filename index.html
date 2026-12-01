@@ -2,12 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#100d13">
   <title>Fight the Horde</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="rotate-device" id="rotate-device" role="status" hidden>
+    <h2>TURN YOUR DEVICE SIDEWAYS</h2>
+    <p>Mobile play uses landscape controls. Rotate your device to continue.</p>
+    <p>Your run stays frozen while this screen is visible.</p>
+  </div>
   <main class="game-shell menu-state">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">✦</span><span>FIGHT THE <strong>HORDE</strong></span></div>
@@ -41,6 +46,15 @@
         <div class="overlay" id="start-screen">
           <p class="eyebrow">NIGHT SHIFT // SECTOR 07</p>
           <h1>FIGHT<br><span>THE HORDE</span></h1>
+          <div class="device-picker" id="device-picker" role="dialog" aria-labelledby="device-picker-title">
+            <p class="device-picker-title" id="device-picker-title">CHOOSE YOUR CONTROLS</p>
+            <p>PC uses keyboard and mouse. Mobile uses dual-thumb controls.</p>
+            <div class="device-picker-actions">
+              <button type="button" class="primary-button" id="choose-mobile">MOBILE</button>
+              <button type="button" class="menu-button" id="choose-pc">PC</button>
+            </div>
+          </div>
+          <p id="mobile-fullscreen-status" class="save-slots-title" role="status" hidden></p>
           <div class="main-menu" id="main-menu">
             <button type="button" class="menu-button" data-menu-action="new">NEW GAME</button>
             <button type="button" class="menu-button" data-menu-action="continue">CONTINUE LAST SAVE</button>
@@ -98,7 +112,16 @@
           <div class="how-to-play hidden" id="change-log" role="region" aria-labelledby="change-log-title">
             <h2 class="save-slots-title menu-info-title" id="change-log-title" tabindex="-1">CHANGE LOG</h2>
             <div class="how-to-play-content" tabindex="0" role="region" aria-label="Update notes">
-              <h3>LATEST UPDATE: THE LAST SIGNAL</h3>
+              <h3>LATEST UPDATE: MOBILE CONTROLS &amp; SANCTUARY FIXES</h3>
+              <ul>
+                <li><b>Choose your controls:</b> Select Mobile or PC each time the page opens. This choice is not saved in browser storage.</li>
+                <li><b>Dual-stick mobile play:</b> Move with the left joystick and aim and fire with the right. Release the aim stick to stop firing.</li>
+                <li><b>Landscape and fullscreen:</b> Mobile requests fullscreen when selected, where the browser allows it. Play in landscape on 16:9 and wider screens; turning to portrait shows a rotate-device prompt and freezes gameplay, crafting, and timers. Turning back preserves your previous pause state and releases both sticks.</li>
+                <li><b>Mobile HUD:</b> Safe-area-aware controls, a bottom weapon hotbar between the joysticks, and one horizontal row of six action buttons above it: Interact, Pulse, Medkit, Map, Quests, and Pause.</li>
+                <li><b>Sanctuary NPCs:</b> Individual homes and patrol routes, continuous wander cycles, and separated positions kept inside the sanctuary. Conversation lines stay stable while a dialogue is open.</li>
+                <li><b>Quest maintenance:</b> Shared offer refresh and abandonment handling, quest metadata and save normalization, and a dedicated Armourer contract tier.</li>
+              </ul>
+              <h3>PREVIOUS UPDATE: THE LAST SIGNAL</h3>
               <ul>
                 <li><b>Sanctuary rebuilding:</b> Five projects with two visible stages, NPC services, medkit savings, Scout signal leads, Archivist research and trophy displays, and paid multi-weapon resupply orders.</li>
                 <li><b>Weapon modifications:</b> Two slots per weapon, 13 compatible handling and specialization options with explicit trade-offs, deterministic research plans, free installation at the Mechanic, and ammo-conserving magazine changes. All progression is per save.</li>
@@ -275,7 +298,15 @@
         </div>
         <div class="mobile-controls" aria-label="Touch controls">
           <div class="joystick" id="joystick"><span></span></div>
-          <div class="touch-fire" id="touch-fire">FIRE</div>
+          <div class="aim-joystick" id="aim-joystick" aria-label="Aim and fire joystick"><span></span></div>
+          <div class="touch-actions" aria-label="Mobile actions">
+            <button type="button" data-touch-action="interact">INTERACT</button>
+            <button type="button" data-touch-action="pulse">PULSE</button>
+            <button type="button" data-touch-action="medkit">MEDKIT</button>
+            <button type="button" data-touch-action="map">MAP</button>
+            <button type="button" data-touch-action="quests">QUESTS</button>
+            <button type="button" data-touch-action="pause">PAUSE</button>
+          </div>
         </div>
       </div>
     </section>

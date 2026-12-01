@@ -28,6 +28,9 @@ window.addEventListener('unhandledrejection', event => { const reason = event.re
 clearConsoleButton?.addEventListener('click', () => { debugConsoleOutput.innerHTML = ''; gameLog('INFO', 'Diagnostic console cleared'); });
 gameLog('INFO', 'Diagnostic console online');
 const keys = {}; const pointer = { x: 0, y: 0, down: false }; let animation; let lastTime = 0; let adminMode = false; let adminInvincible = false;
+let deviceMode = 'pc';
+let mobilePortrait = false;
+const touchInput = { joystickPointer: null, aimPointer: null, dx: 0, dy: 0, aimX: 0, aimY: 0 };
 let managerDrag = null;
 let mapOpen = false;
 const saveSlotCount = 5;
@@ -43,11 +46,19 @@ const saveFileStatus = document.querySelector('#save-file-status');
 const saveImportPreview = document.querySelector('#save-import-preview');
 const liveSaveStatus = document.querySelector('#live-save-status');
 const mainMenu = document.querySelector('#main-menu');
+const devicePicker = document.querySelector('#device-picker');
+const chooseMobileButton = document.querySelector('#choose-mobile');
+const choosePcButton = document.querySelector('#choose-pc');
+const joystickElement = document.querySelector('#joystick');
+const joystickThumb = joystickElement?.querySelector('span');
+const aimJoystickElement = document.querySelector('#aim-joystick');
+const aimJoystickThumb = aimJoystickElement?.querySelector('span');
 const howToPlay = document.querySelector('#how-to-play');
 const changeLog = document.querySelector('#change-log');
 const questHud = document.querySelector('#quest-hud');
 const questPanel = document.querySelector('#quest-panel');
 const questDialog = document.querySelector('#quest-dialog');
+const questDialogLineCache = new Map();
 const journalPanel = document.querySelector('#journal-panel');
 const journalContent = document.querySelector('#journal-content');
 const journalButton = document.querySelector('#journal-button');
@@ -105,14 +116,14 @@ const sanctuaryBuildStations = {
 const placedStationRadius = 24;
 const managerInventoryWidth = 280;
 const sanctuaryNpcDefinitions = [
-  { id: 'quartermaster', name: 'QUARTERMASTER', role: 'SUPPLIES', color: '#ffb35c', x: -520, y: -320, lines: ['The vault is hungry. Bring back materials before the Horde strips the frontier.', 'Every expedition should pay for the next one.'] },
-  { id: 'weaponsmith', name: 'WEAPONSMITH', role: 'ARSENAL', color: '#ff865c', x: -260, y: -520, lines: ['A weapon is only as good as the hands that keep it fed.', 'Bring me proof that your new hardware works.'] },
-  { id: 'armorer', name: 'ARMORER', role: 'DEFENSE', color: '#9fd8e3', x: 120, y: -540, lines: ['The frontier hits harder every sector. Steel is cheaper than a funeral.', 'Come back breathing and I can make the next run safer.'] },
-  { id: 'scout', name: 'SCOUT', role: 'EXPLORATION', color: '#8fc47e', x: 470, y: -330, lines: ['The map ends where your courage does.', 'Mark the safe paths before the fog takes them.'] },
-  { id: 'mechanic', name: 'MECHANIC', role: 'INFRASTRUCTURE', color: '#c88968', x: 520, y: 80, lines: ['A dead beacon is just a very expensive landmark.', 'Keep the stations alive and the sanctuary can reach farther.'] },
-  { id: 'medic', name: 'MEDIC', role: 'VITALS', color: '#ff8d7f', x: 270, y: 430, lines: ['No glory is worth bleeding out alone.', 'Bring me survivors, not stories about how close you came.'] },
-  { id: 'archivist', name: 'ARCHIVIST', role: 'KNOWLEDGE', color: '#d58ee0', x: -180, y: 470, lines: ['Every relic is a sentence from the world before.', 'The Horde changes. We must record how.'] },
-  { id: 'beaconEngineer', name: 'BEACON ENGINEER', role: 'BEACONS', color: '#8fe0ad', x: -500, y: 120, lines: ['The beacons are our lifeline beyond the sanctuary.', 'Repair one and the frontier becomes a little less final.'] }
+  { id: 'quartermaster', name: 'QUARTERMASTER', role: 'SUPPLIES', color: '#ffb35c', home: { x: -520, y: -320 }, patrol: [{ x: -650, y: -420 }, { x: -180, y: -760 }], questTemplateIds: ['supply-run'], campaignMissionIds: ['provisions'], serviceProjectId: 'depot', lines: ['The vault is hungry. Bring back materials before the Horde strips the frontier.', 'Every expedition should pay for the next one.'] },
+  { id: 'weaponsmith', name: 'WEAPONSMITH', role: 'ARSENAL', color: '#ff865c', home: { x: -260, y: -520 }, patrol: [{ x: -180, y: -760 }, { x: 420, y: -620 }], questTemplateIds: ['tested-steel'], campaignMissionIds: [], serviceProjectId: null, lines: ['A weapon is only as good as the hands that keep it fed.', 'Bring me proof that your new hardware works.'] },
+  { id: 'armorer', name: 'ARMORER', role: 'DEFENSE', color: '#9fd8e3', home: { x: 120, y: -540 }, patrol: [{ x: 420, y: -620 }, { x: 760, y: -80 }], questTemplateIds: ['hold-the-line'], campaignMissionIds: [], serviceProjectId: null, lines: ['The frontier hits harder every sector. Steel is cheaper than a funeral.', 'Come back breathing and I can make the next run safer.'] },
+  { id: 'scout', name: 'SCOUT', role: 'EXPLORATION', color: '#8fc47e', home: { x: 470, y: -330 }, patrol: [{ x: 760, y: -80 }, { x: -650, y: -420 }], questTemplateIds: ['unknown-country'], campaignMissionIds: ['survey', 'triangulation', 'expedition'], serviceProjectId: 'scout', lines: ['The map ends where your courage does.', 'Mark the safe paths before the fog takes them.'] },
+  { id: 'mechanic', name: 'MECHANIC', role: 'INFRASTRUCTURE', color: '#c88968', home: { x: 520, y: 80 }, patrol: [{ x: -650, y: -420 }, { x: -180, y: -760 }], questTemplateIds: ['working-order'], campaignMissionIds: ['field-kit', 'repeater'], serviceProjectId: 'workshop', lines: ['A dead beacon is just a very expensive landmark.', 'Keep the stations alive and the sanctuary can reach farther.'] },
+  { id: 'medic', name: 'MEDIC', role: 'VITALS', color: '#ff8d7f', home: { x: 270, y: 430 }, patrol: [{ x: -180, y: -760 }, { x: 420, y: -620 }], questTemplateIds: ['first-response'], campaignMissionIds: [], serviceProjectId: 'medical', lines: ['No glory is worth bleeding out alone.', 'Bring me survivors, not stories about how close you came.'] },
+  { id: 'archivist', name: 'ARCHIVIST', role: 'KNOWLEDGE', color: '#d58ee0', home: { x: -180, y: 470 }, patrol: [{ x: 420, y: -620 }, { x: 760, y: -80 }], questTemplateIds: ['lost-records'], campaignMissionIds: ['field-archive', 'record'], serviceProjectId: 'archive', lines: ['Every relic is a sentence from the world before.', 'The Horde changes. We must record how.'] },
+  { id: 'beaconEngineer', name: 'BEACON ENGINEER', role: 'BEACONS', color: '#8fe0ad', home: { x: -500, y: 120 }, patrol: [{ x: 760, y: -80 }, { x: -650, y: -420 }], questTemplateIds: ['light-the-way'], campaignMissionIds: ['first-light', 'beacon-siege', 'uplink', 'continuity'], serviceProjectId: null, lines: ['The beacons are our lifeline beyond the sanctuary.', 'Repair one and the frontier becomes a little less final.'] }
 ];
 const questTemplates = [
   { id: 'supply-run', npcId: 'quartermaster', title: 'SUPPLY RUN', description: 'Collect frontier materials for the sanctuary vault.', type: 'collect', target: 'any', amount: 12, reward: { salvage: 18, resources: { fuel: 4 } } },
@@ -526,8 +537,7 @@ function researchProgress(id, run = game) {
   return Object.keys(run.journal.enemies).length;
 }
 function canUseSanctuaryService(npcId) {
-  const index = sanctuaryNpcDefinitions.findIndex(npc => npc.id === npcId);
-  const position = index >= 0 ? getSanctuaryNpcPositions()[index] : null;
+  const position = getSanctuaryNpcPositionById(npcId);
   if (game.active && !game.paused && !mapOpen && !game.managerMode && !game.epilogue.dungeon
       && !questDialog.hidden && questDialog.dataset.sourceId === npcId
       && getBiome(game.player.x, game.player.y).key === 'sanctuary' && position
@@ -766,9 +776,10 @@ function renderDepotService() {
     ${game.crafting ? '<p>CRAFT IN PROGRESS // MATERIALS ALREADY PAID</p>' : ''}${shopping}`;
 }
 function renderSanctuaryServices(npcId) {
-  const found = Object.entries(sanctuaryProjects).find(([, project]) => project.npc === npcId);
-  if (!found) return '';
-  const [id, project] = found;
+  const npc = getSanctuaryNpcDefinition(npcId);
+  const id = npc?.serviceProjectId;
+  const project = id ? sanctuaryProjects[id] : null;
+  if (!project) return '';
   const level = game.sanctuary.projects[id];
   const next = level < 2;
   const blocked = level === 1 && !reachedSanctuarySectorThree();
@@ -1143,7 +1154,7 @@ function freshGame() {
     craftedStations: { workbench: 1, furnace: 1 },
     startingStationsGranted: true,
     placedStations: [],
-    questState: { active: [], completed: [], available: [], bounties: [], armorerContractsCompleted: 0, tickTimer: 0, counters: { kills: 0, collected: 0, sectors: 0, relics: 0, travel: 0, survived: 0, heals: 0, repairs: 0, beaconRepairs: 0 } },
+    questState: { active: [], completed: [], available: [], bounties: [], armorerContractsCompleted: 0, armorerContractTier: 0, tickTimer: 0, counters: { kills: 0, collected: 0, sectors: 0, relics: 0, travel: 0, survived: 0, heals: 0, repairs: 0, beaconRepairs: 0 } },
     campaign: { completed: [], active: null, beaconId: null },
     journal: { version: 1, enemies: {}, discoveries: [] },
     worldEvents: freshWorldEvents(),
@@ -1191,6 +1202,9 @@ function freshGame() {
 function createQuestFromTemplate(template, index = 0, bounty = false) {
   const quest = {
     id: `${template.id}-${bounty ? 'bounty' : 'story'}-${index}`,
+    templateId: template.id,
+    kind: bounty ? 'bounty' : 'story',
+    level: index,
     npcId: template.npcId || null,
     title: template.title,
     description: template.description,
@@ -1213,6 +1227,9 @@ function createArmorerContract(level) {
   return {
     ...createQuestFromTemplate(template, level),
     id: `${template.id}-armorer-${level}`,
+    templateId: template.id,
+    kind: 'armorer',
+    level,
     armorerLevel: level,
     amount: template.amount + level * 30,
     armorerRepReward: template.armorerRepReward + level * 5,
@@ -1646,7 +1663,8 @@ function openJournal(opener = journalButton) {
   renderWorldEventHud();
   clearControlInput();
   ui.pause.inert = true;
-  questPanel.hidden = questDialog.hidden = true;
+  questPanel.hidden = true;
+  closeQuestDialog();
   journalPanel.hidden = false;
   renderJournal();
   document.querySelector('#journal-close').focus();
@@ -1662,26 +1680,115 @@ function closeJournal() {
   clearControlInput();
   opener.focus();
 }
-function ensureQuestState() {
+function refreshQuestOffers() {
   if (!game.questState) game.questState = freshGame().questState;
   const state = game.questState;
   questTemplates.forEach((template, index) => {
     if (template.npcId === 'armorer') return;
-    if (state.completed.some(id => id.startsWith(`${template.id}-`))) return;
-    if (!state.available.some(quest => quest.id.startsWith(`${template.id}-`))) {
+    if (state.completed.includes(template.id)
+      || state.completed.some(id => typeof id === 'string' && id.startsWith(`${template.id}-`))) return;
+    if (!state.available.some(quest => quest.templateId === template.id)) {
       state.available.push(createQuestFromTemplate(template, index));
     }
   });
   if (!state.available.some(quest => quest.npcId === 'armorer')
       && !state.active.some(quest => quest.npcId === 'armorer')) {
-    state.available.push(createArmorerContract(state.armorerContractsCompleted));
+    state.available.push(createArmorerContract(state.armorerContractTier ?? state.armorerContractsCompleted));
   }
   bountyTemplates.forEach((template, index) => {
-    if (!state.bounties.some(quest => quest.id.startsWith(`${template.id}-`))) {
-      const active = state.active.find(quest => quest.id.startsWith(`${template.id}-`));
+    if (!state.bounties.some(quest => quest.templateId === template.id)) {
+      const active = state.active.find(quest => quest.templateId === template.id);
       state.bounties.push(active ? { ...active } : createQuestFromTemplate(template, index, true));
     }
   });
+}
+function ensureQuestState() {
+  refreshQuestOffers();
+}
+function normalizeSavedQuest(quest, collectionKind) {
+  if (!quest || typeof quest !== 'object' || Array.isArray(quest) || typeof quest.id !== 'string' || !quest.id) return null;
+  const template = [...questTemplates, ...bountyTemplates].find(candidate =>
+    quest.templateId ? candidate.id === quest.templateId : quest.id.startsWith(`${candidate.id}-`));
+  if (!template) return null;
+  const isBountyTemplate = bountyTemplates.includes(template);
+  const kind = quest.kind || (quest.npcId === 'armorer' ? 'armorer' : isBountyTemplate ? 'bounty' : 'story');
+  if (!['story', 'bounty', 'armorer'].includes(kind)) return null;
+  if ((kind === 'bounty') !== (isBountyTemplate || quest.bounty === true)) return null;
+  if (!Number.isSafeInteger(quest.amount) || quest.amount <= 0) return null;
+  if (!Number.isFinite(quest.progress) || quest.progress < 0) return null;
+  if (quest.baseline !== undefined && (!Number.isFinite(quest.baseline) || quest.baseline < 0)) return null;
+  if (quest.timeLimit !== null && quest.timeLimit !== undefined
+      && (!Number.isFinite(quest.timeLimit) || quest.timeLimit <= 0)) return null;
+  if (quest.remainingSeconds !== undefined
+      && (!Number.isFinite(quest.remainingSeconds) || quest.remainingSeconds < 0)) return null;
+  if (quest.level !== undefined && (!Number.isSafeInteger(quest.level) || quest.level < 0)) return null;
+  const npcId = kind === 'bounty' ? null : template.npcId || quest.npcId || null;
+  if (kind !== 'bounty' && npcId !== quest.npcId && quest.npcId !== undefined) return null;
+  const plainReward = value => value && typeof value === 'object' && !Array.isArray(value)
+    && Object.getPrototypeOf(value) === Object.prototype;
+  if (quest.reward !== undefined && quest.reward !== null && !plainReward(quest.reward)) return null;
+  const normalized = {
+    ...quest,
+    id: quest.id,
+    templateId: template.id,
+    kind,
+    level: Number.isSafeInteger(quest.level) ? quest.level : 0,
+    npcId,
+    amount: quest.amount,
+    progress: Math.min(quest.amount, quest.progress),
+    reward: quest.reward && typeof quest.reward === 'object' ? quest.reward : template.reward,
+    accepted: collectionKind === 'active' ? quest.accepted === true : false,
+    bounty: kind === 'bounty'
+  };
+  if (collectionKind === 'active') {
+    normalized.progress = Math.min(normalized.amount, normalized.progress);
+  }
+  if (normalized.timeLimit) normalized.remainingSeconds = Math.max(0, Number.isFinite(normalized.remainingSeconds)
+    ? normalized.remainingSeconds
+    : normalized.timeLimit);
+  delete normalized.expiresAt;
+  return normalized;
+}
+function normalizeQuestState(state, defaults) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('Save has invalid quest state');
+  const counterKeys = ['kills', 'collected', 'sectors', 'relics', 'travel', 'survived', 'heals', 'repairs', 'beaconRepairs'];
+  const counters = { ...defaults.counters };
+  counterKeys.forEach(key => {
+    const value = state.counters?.[key];
+    if (value === undefined) return;
+    if (!Number.isFinite(value) || value < 0) throw new Error('Save has invalid quest counters');
+    counters[key] = value;
+  });
+  const normalizeCollection = (items, kind) => (Array.isArray(items) ? items : [])
+    .map(quest => normalizeSavedQuest(quest, kind))
+    .filter((quest, index, quests) => quest
+      && quests.findIndex(candidate => candidate?.id === quest.id) === index);
+  const completedTemplates = new Set((Array.isArray(state.completed) ? state.completed : [])
+    .filter(id => typeof id === 'string')
+    .map(id => {
+      const template = [...questTemplates, ...bountyTemplates].find(candidate =>
+        id === candidate.id || id.startsWith(`${candidate.id}-`));
+      return template?.id;
+    })
+    .filter(Boolean));
+  const armorerContractsCompleted = Number.isSafeInteger(state.armorerContractsCompleted) && state.armorerContractsCompleted >= 0
+    ? state.armorerContractsCompleted
+    : Array.isArray(state.completed)
+      ? state.completed.filter(id => typeof id === 'string' && id.startsWith('hold-the-line-')).length
+      : 0;
+  const armorerContractTier = Number.isSafeInteger(state.armorerContractTier) && state.armorerContractTier >= 0
+    ? state.armorerContractTier
+    : armorerContractsCompleted;
+  return {
+    active: normalizeCollection(state.active, 'active'),
+    completed: [...completedTemplates],
+    available: normalizeCollection(state.available, 'available'),
+    bounties: normalizeCollection(state.bounties, 'bounty'),
+    armorerContractsCompleted,
+    armorerContractTier,
+    tickTimer: Number.isFinite(state.tickTimer) && state.tickTimer >= 0 ? state.tickTimer : 0,
+    counters
+  };
 }
 function migrateCampaign(run) {
   const { completed, counters } = run.questState;
@@ -1693,7 +1800,8 @@ function migrateCampaign(run) {
     if (mission.type === 'survey' && campaignSurveyCount(run) >= 3) return true;
     if (mission.id === 'field-kit' && run.placedStations.length > 0) return true;
     if (mission.type === 'count' && counters[mission.counter] >= mission.amount) return true;
-    return mission.legacy && completed.some(id => typeof id === 'string' && id.startsWith(`${mission.legacy}-story-`));
+    return mission.legacy && completed.some(id => id === mission.legacy
+      || (typeof id === 'string' && id.startsWith(`${mission.legacy}-story-`)));
   }).map(mission => mission.id);
 }
 function validateCampaign(run) {
@@ -1895,7 +2003,13 @@ function spawnCampaignWave(mission, target, wave) {
     if (enemy) enemy.campaignEncounter = mission.id;
   }
 }
-function questNpcById(id) { return sanctuaryNpcDefinitions.find(npc => npc.id === id) || null; }
+function getSanctuaryNpcDefinition(id) { return sanctuaryNpcDefinitions.find(npc => npc.id === id) || null; }
+function getSanctuaryNpcIndex(id) { return sanctuaryNpcDefinitions.findIndex(npc => npc.id === id); }
+function getSanctuaryNpcPositionById(id, time = game.elapsedTime) {
+  const index = getSanctuaryNpcIndex(id);
+  return index >= 0 ? getSanctuaryNpcPositions(time)[index] : null;
+}
+function questNpcById(id) { return getSanctuaryNpcDefinition(id); }
 const questCounterKeys = { kill: 'kills', collect: 'collected', explore: 'sectors', survive: 'survived', travel: 'travel', relic: 'relics', heal: 'heals', repair: 'repairs', repairBeacon: 'beaconRepairs' };
 function questObjectiveTotal(quest, state = game.questState) {
   return state.counters[questCounterKeys[quest.type]] || 0;
@@ -1904,7 +2018,7 @@ function questObjectiveProgress(quest) {
   return Math.max(0, questObjectiveTotal(quest) - quest.baseline);
 }
 function updateQuestProgress(type, amount = 1) {
-  ensureQuestState();
+  refreshQuestOffers();
   const counters = game.questState.counters;
   if (type === 'kill') counters.kills += amount;
   if (type === 'collect') counters.collected += amount;
@@ -1930,6 +2044,7 @@ function expireTimedQuests(dt) {
   expired.forEach(quest => {
     gameLog('INFO', `Quest expired: ${quest.title}`);
   });
+  refreshQuestOffers();
   ui.stationOutput.textContent = `QUEST EXPIRED // ${expired.map(quest => quest.title).join(', ')}`;
   if (!questDialog.hidden && questDialog.dataset.sourceId) renderQuestDialog(questDialog.dataset.sourceId);
   if (!questPanel.hidden) showQuestPanel();
@@ -1946,20 +2061,31 @@ function showQuestMessage(message) {
   feedback.textContent = message;
 }
 function acceptQuest(id) {
-  ensureQuestState();
+  refreshQuestOffers();
   if (activeQuestCount() >= 3) {
     showQuestMessage('QUEST CAPACITY FULL // COMPLETE OR ABANDON AN ACTIVE QUEST');
     return;
   }
   const offered = [...game.questState.available, ...game.questState.bounties].find(candidate => candidate.id === id);
   if (!offered || game.questState.active.some(candidate => candidate.id === id)) return;
-  if (offered.prerequisite && !game.questState.completed.some(completed => completed.startsWith(offered.prerequisite))) return;
+  if (offered.prerequisite && !game.questState.completed.includes(offered.prerequisite)) return;
   const quest = { ...offered, accepted: true, progress: 0, baseline: questObjectiveTotal(offered) };
   if (quest.timeLimit) quest.remainingSeconds = quest.timeLimit;
   delete quest.expiresAt;
   game.questState.active.push(quest);
   renderQuestDialog(questNpcById(quest.npcId)?.id || 'bountyBoard');
   renderQuestHud();
+}
+function abandonQuest(id) {
+  refreshQuestOffers();
+  const before = game.questState.active.length;
+  game.questState.active = game.questState.active.filter(quest => quest.id !== id);
+  if (game.questState.active.length === before) return false;
+  refreshQuestOffers();
+  renderQuestHud();
+  if (!questPanel?.hidden) showQuestPanel();
+  if (!questDialog.hidden && questDialog.dataset.sourceId) renderQuestDialog(questDialog.dataset.sourceId);
+  return true;
 }
 function rewardQuest(quest) {
   const reward = quest.reward || {};
@@ -1979,19 +2105,21 @@ function completeQuest(id) {
   rewardQuest(quest);
   if (quest.npcId === 'armorer') game.armorerRep += quest.armorerRepReward;
   game.questState.active.splice(index, 1);
-  game.questState.completed.push(quest.id);
-  if (quest.bounty) {
-    const template = bountyTemplates.find(candidate => quest.id.startsWith(candidate.id));
-    const nextIndex = Math.min(9, (Number(quest.id.split('-').pop()) || 0) + 1);
+  game.questState.completed.push(quest.templateId || quest.id);
+  if (quest.kind === 'bounty' || quest.bounty) {
+    const template = bountyTemplates.find(candidate => candidate.id === quest.templateId);
+    const nextIndex = Math.min(9, (Number.isInteger(quest.level) ? quest.level : 0) + 1);
     game.questState.bounties = game.questState.bounties.filter(candidate => candidate.id !== id);
     if (template) game.questState.bounties.push(createQuestFromTemplate(template, nextIndex, true));
   } else {
     game.questState.available = game.questState.available.filter(candidate => candidate.id !== id);
     if (quest.npcId === 'armorer') {
       game.questState.armorerContractsCompleted++;
-      game.questState.available.push(createArmorerContract(game.questState.armorerContractsCompleted));
+      game.questState.armorerContractTier = (game.questState.armorerContractTier ?? game.questState.armorerContractsCompleted - 1) + 1;
+      game.questState.available.push(createArmorerContract(game.questState.armorerContractTier));
     }
   }
+  refreshQuestOffers();
   writeLegacyValue('horde-vault', JSON.stringify(game.vault));
   writeLegacyValue('horde-relics', game.relics);
   writeLegacyValue('horde-atlas-crystals', game.atlasCrystals);
@@ -2018,18 +2146,31 @@ function showQuestPanel() {
   questPanel.innerHTML = `<div class="quest-panel-inner"><strong>QUEST LOG // ${activeQuestCount()} / 3 ACTIVE</strong><div class="quest-row campaign-card"><b>THE LAST SIGNAL // ${game.campaign.completed.length} / ${campaignMissions.length} MISSIONS</b>${mission ? `<span>Chapter ${mission.chapter + 1}: ${campaignChapters[mission.chapter]} / ${mission.title}</span><span>${mission.objective}</span>` : ''}<small>${campaignStatus(mission)}</small></div>${game.questState.active.map(quest => `<div class="quest-row"><b>${quest.title}</b><span>${quest.description}</span><small>${getQuestProgressLabel(quest)}</small><button data-quest-abandon="${quest.id}">ABANDON</button></div>`).join('') || '<p>No other active quests.</p>'}<button data-quest-close>CLOSE</button></div>`;
   if (hasContinuityKey()) questPanel.querySelector('.quest-panel-inner').insertAdjacentHTML('afterbegin', `<div class="quest-row campaign-card"><b>EPILOGUE // CONTINUITY KEY</b><span>${epilogueClue()}</span><small>${epilogueObjective()}</small></div>`);
 }
-function renderQuestDialog(sourceId) {
+function getQuestDialogLine(sourceId, npc) {
+  if (!npc) return 'Three contracts are pinned. Return here when the work is done.';
+  if (!questDialogLineCache.has(sourceId)) {
+    questDialogLineCache.set(sourceId, npc.lines[Math.floor(Math.random() * npc.lines.length)]);
+  }
+  return questDialogLineCache.get(sourceId);
+}
+function closeQuestDialog() {
+  if (!questDialog) return;
+  questDialogLineCache.delete(questDialog.dataset.sourceId);
+  questDialog.hidden = true;
+}
+function renderQuestDialog(sourceId, rerollLine = false) {
   if (!questDialog) return;
   const isBoard = sourceId === 'bountyBoard';
   const npc = questNpcById(sourceId);
   const sourceName = isBoard ? 'BOUNTY BOARD' : npc?.name || 'SANCTUARY CONTACT';
   const available = (isBoard ? game.questState.bounties : game.questState.available.filter(quest => quest.npcId === sourceId))
-    .filter(quest => !quest.prerequisite || game.questState.completed.some(completed => completed.startsWith(quest.prerequisite)))
+    .filter(quest => !quest.prerequisite || game.questState.completed.includes(quest.prerequisite))
     .filter(quest => !game.questState.active.some(active => active.id === quest.id));
   const active = game.questState.active.filter(quest => (isBoard ? quest.bounty : quest.npcId === sourceId));
   questDialog.hidden = false;
   questDialog.dataset.sourceId = sourceId;
-  questDialog.innerHTML = `<div class="quest-dialog-inner"><button type="button" class="quest-close" data-quest-close>×</button><strong>${sourceName}</strong><p>${isBoard ? 'Three contracts are pinned. Return here when the work is done.' : npc.lines[Math.floor(Math.random() * npc.lines.length)]}</p>${campaignDialogMarkup(sourceId)}${active.map(quest => `<div class="quest-card"><b>${quest.title}</b><span>${quest.description}</span><small>${getQuestProgressLabel(quest)}${quest.npcId === 'armorer' ? ` // +${quest.armorerRepReward} REP` : ''}${quest.progress >= quest.amount ? ' // READY TO TURN IN' : ''}</small>${quest.progress >= quest.amount ? `<button type="button" data-quest-complete="${quest.id}">TURN IN</button>` : ''}</div>`).join('')}${available.map(quest => `<div class="quest-card"><b>${quest.title}</b><span>${quest.description}</span><small>REWARD: ${quest.reward.salvage || 0} SALVAGE${quest.npcId === 'armorer' ? ` // +${quest.armorerRepReward} REP` : ''}</small><button type="button" data-quest-accept="${quest.id}">ACCEPT</button></div>`).join('') || '<p>NO OTHER QUESTS AVAILABLE.</p>'}</div>${sourceId === 'armorer' ? renderBlueprintShop() : ''}`;
+  if (rerollLine) questDialogLineCache.delete(sourceId);
+  questDialog.innerHTML = `<div class="quest-dialog-inner"><button type="button" class="quest-close" data-quest-close>×</button><strong>${sourceName}</strong><p>${getQuestDialogLine(sourceId, npc)}</p>${campaignDialogMarkup(sourceId)}${active.map(quest => `<div class="quest-card"><b>${quest.title}</b><span>${quest.description}</span><small>${getQuestProgressLabel(quest)}${quest.npcId === 'armorer' ? ` // +${quest.armorerRepReward} REP` : ''}${quest.progress >= quest.amount ? ' // READY TO TURN IN' : ''}</small>${quest.progress >= quest.amount ? `<button type="button" data-quest-complete="${quest.id}">TURN IN</button>` : ''}</div>`).join('')}${available.map(quest => `<div class="quest-card"><b>${quest.title}</b><span>${quest.description}</span><small>REWARD: ${quest.reward.salvage || 0} SALVAGE${quest.npcId === 'armorer' ? ` // +${quest.armorerRepReward} REP` : ''}</small><button type="button" data-quest-accept="${quest.id}">ACCEPT</button></div>`).join('') || '<p>NO OTHER QUESTS AVAILABLE.</p>'}</div>${sourceId === 'armorer' ? renderBlueprintShop() : ''}`;
   questDialog.insertAdjacentHTML('beforeend', renderSanctuaryServices(sourceId));
 }
 function getNearbyQuestSource() {
@@ -2047,7 +2188,7 @@ function getNearbyQuestSource() {
 }
 ui.high.textContent = String(game.high).padStart(6, '0');
 renderWeaponBar();
-function resize() { const ratio = window.devicePixelRatio || 1; canvas.width = canvas.clientWidth * ratio; canvas.height = canvas.clientHeight * ratio; ctx.setTransform(ratio, 0, 0, ratio, 0, 0); if (!game.active) game.player = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2, angle: 0 }; resizeMapCanvas(); }
+function resize() { const ratio = window.devicePixelRatio || 1; canvas.width = canvas.clientWidth * ratio; canvas.height = canvas.clientHeight * ratio; ctx.setTransform(ratio, 0, 0, ratio, 0, 0); if (!game.active) game.player = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2, angle: 0 }; resizeMapCanvas(); updateMobileOrientation(); }
 window.addEventListener('resize', resize); resize();
 function validBinding(key) {
   return typeof key === 'string' && (/^mouse[0-4]$/.test(key) ||
@@ -2095,6 +2236,98 @@ function clearControlInput() {
   heldKeyboardActions.clear();
   pointer.down = false;
   game.radBeamActive = false;
+  touchInput.joystickPointer = null;
+  touchInput.aimPointer = null;
+  touchInput.dx = 0;
+  touchInput.dy = 0;
+  touchInput.aimX = 0;
+  touchInput.aimY = 0;
+  if (joystickThumb) joystickThumb.style.transform = 'translate(0, 0)';
+  if (aimJoystickThumb) aimJoystickThumb.style.transform = 'translate(0, 0)';
+}
+function applyDeviceMode(mode) {
+  deviceMode = mode === 'mobile' ? 'mobile' : 'pc';
+  gameShell.classList.toggle('touch-mode', deviceMode === 'mobile');
+  gameShell.classList.toggle('pc-mode', deviceMode === 'pc');
+  document.documentElement?.classList?.toggle('touch-mode', deviceMode === 'mobile');
+  clearControlInput();
+  updateMobileOrientation();
+}
+function updateMobileOrientation() {
+  const portrait = deviceMode === 'mobile' && window.innerHeight > window.innerWidth;
+  if (portrait !== mobilePortrait) clearControlInput();
+  mobilePortrait = portrait;
+  document.querySelector('#rotate-device').hidden = !portrait;
+  gameShell.inert = portrait;
+}
+function showDevicePicker() {
+  clearSaveImport();
+  saveSlotsPanel.classList.add('hidden');
+  howToPlay.classList.add('hidden');
+  changeLog.classList.add('hidden');
+  mainMenu.classList.add('hidden');
+  devicePicker?.classList.remove('hidden');
+  chooseMobileButton?.focus();
+}
+function chooseDeviceMode(mode) {
+  applyDeviceMode(mode);
+  if (deviceMode === 'mobile') void requestMobileFullscreen();
+  devicePicker?.classList.add('hidden');
+  showMainMenu();
+}
+async function requestMobileFullscreen() {
+  const status = document.querySelector('#mobile-fullscreen-status');
+  status.hidden = true;
+  status.textContent = '';
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  const root = document.documentElement;
+  const request = root?.requestFullscreen || root?.webkitRequestFullscreen;
+  try {
+    if (typeof request !== 'function') throw new Error('This browser does not support fullscreen.');
+    await request.call(root);
+  } catch (error) {
+    status.textContent = 'FULLSCREEN UNAVAILABLE // You can still play in landscape. Hide browser controls if supported.';
+    status.hidden = false;
+    gameLog('WARN', 'Could not enter mobile fullscreen', error.message);
+  }
+}
+function updateTouchJoystick(event) {
+  if (touchInput.joystickPointer !== event.pointerId) return;
+  const rect = joystickElement.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  let dx = event.clientX - centerX;
+  let dy = event.clientY - centerY;
+  const radius = Math.max(24, rect.width * .38);
+  const distance = Math.hypot(dx, dy);
+  if (distance > radius) {
+    dx = dx / distance * radius;
+    dy = dy / distance * radius;
+  }
+  const deadZone = radius * .18;
+  const magnitude = Math.hypot(dx, dy);
+  touchInput.dx = magnitude > deadZone ? dx / radius : 0;
+  touchInput.dy = magnitude > deadZone ? dy / radius : 0;
+  if (joystickThumb) joystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+function updateTouchAim(event) {
+  if (touchInput.aimPointer !== event.pointerId) return;
+  const rect = aimJoystickElement.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  let dx = event.clientX - centerX;
+  let dy = event.clientY - centerY;
+  const radius = Math.max(24, rect.width * .38);
+  const distance = Math.hypot(dx, dy);
+  if (distance > radius) {
+    dx = dx / distance * radius;
+    dy = dy / distance * radius;
+  }
+  const deadZone = radius * .18;
+  const magnitude = Math.hypot(dx, dy);
+  touchInput.aimX = magnitude > deadZone ? dx / radius : 0;
+  touchInput.aimY = magnitude > deadZone ? dy / radius : 0;
+  if (aimJoystickThumb) aimJoystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
 }
 function applyDisplaySettings() {
   gameShell.style.setProperty('--crosshair-color', settings.crosshairColor);
@@ -2172,7 +2405,7 @@ function captureBinding(key) {
   else focusBinding(action);
 }
 function handleControlPress(action) {
-  if (!action || !game.active || game.paused) return false;
+  if (!action || !game.active || game.paused || mobilePortrait) return false;
   const held = keys[action];
   keys[action] = true;
   if (held) return true;
@@ -2188,7 +2421,10 @@ function handleControlPress(action) {
   else if (action.startsWith('slot')) switchWeapon(Number(action.slice(4)));
   return true;
 }
-function isFiring() { return pointer.down || keys.fire || keys.fireAlt; }
+function isFiring() {
+  return pointer.down || keys.fire || keys.fireAlt
+    || (touchInput.aimPointer !== null && Math.hypot(touchInput.aimX, touchInput.aimY) > 0);
+}
 window.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   const action = actionForBinding(key);
@@ -2249,7 +2485,7 @@ window.addEventListener('keydown', event => {
     event.preventDefault();
     if (!event.repeat) {
       if (questDialog && !questDialog.hidden) {
-        questDialog.hidden = true;
+        closeQuestDialog();
         return;
       }
       if (questPanel && !questPanel.hidden) {
@@ -2308,15 +2544,13 @@ questDialog?.addEventListener('click', event => {
     adjustResupplyOrder(weaponId, Number(delta));
   }
   if (target.dataset.depotOrder) placeResupplyOrder(target.dataset.depotOrder === 'equipped');
-  if (target.hasAttribute('data-quest-close')) questDialog.hidden = true;
+  if (target.hasAttribute('data-quest-close')) closeQuestDialog();
 });
 questPanel?.addEventListener('click', event => {
   const target = event.target.closest('[data-quest-abandon], [data-quest-close]');
   if (!target) return;
   if (target.dataset.questAbandon) {
-    game.questState.active = game.questState.active.filter(quest => quest.id !== target.dataset.questAbandon);
-    renderQuestHud();
-    showQuestPanel();
+    abandonQuest(target.dataset.questAbandon);
   } else if (target.hasAttribute('data-quest-close')) questPanel.hidden = true;
 });
 journalButton.addEventListener('click', () => openJournal(journalButton));
@@ -2372,13 +2606,47 @@ canvas.addEventListener('pointerdown', event => {
   }
   if (settingsOpener || mapOpen) return;
   if (event.pointerType === 'touch') {
-    pointer.down = true;
-    if (game.active && !game.paused) shoot();
+    if (deviceMode !== 'mobile') {
+      pointer.down = true;
+      if (game.active && !game.paused) shoot();
+    }
   }
 });
 canvas.addEventListener('mousedown', event => {
   if (!settingsOpener && !mapOpen && !game.managerMode && handleControlPress(actionForBinding(`mouse${event.button}`))) {
     event.preventDefault();
+  }
+});
+joystickElement?.addEventListener('pointerdown', event => {
+  if (deviceMode !== 'mobile' || game.paused || mapOpen || !game.active) return;
+  event.preventDefault?.();
+  touchInput.joystickPointer = event.pointerId ?? 1;
+  joystickElement.setPointerCapture?.(touchInput.joystickPointer);
+  updateTouchJoystick({ ...event, pointerId: touchInput.joystickPointer });
+});
+aimJoystickElement?.addEventListener('pointerdown', event => {
+  if (deviceMode !== 'mobile' || game.paused || mapOpen || !game.active) return;
+  event.preventDefault?.();
+  touchInput.aimPointer = event.pointerId ?? 1;
+  aimJoystickElement.setPointerCapture?.(touchInput.aimPointer);
+  updateTouchAim({ ...event, pointerId: touchInput.aimPointer });
+});
+document.querySelector('.touch-actions')?.addEventListener('pointerdown', event => {
+  if (deviceMode !== 'mobile' || game.paused || mapOpen || !game.active) return;
+  const actionButton = event.target.closest('[data-touch-action]');
+  if (!actionButton) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const action = actionButton.dataset.touchAction;
+  if (action === 'pause') togglePause();
+  else handleControlPress(action);
+});
+window.addEventListener('pointermove', event => {
+  if (touchInput.joystickPointer !== null && event.pointerId === touchInput.joystickPointer) {
+    updateTouchJoystick(event);
+  }
+  if (touchInput.aimPointer !== null && event.pointerId === touchInput.aimPointer) {
+    updateTouchAim(event);
   }
 });
 window.addEventListener('mouseup', event => {
@@ -2391,9 +2659,31 @@ window.addEventListener('pointerup', event => {
     pointer.down = false;
     if (!isFiring()) game.radBeamActive = false;
   }
+  if (touchInput.aimPointer !== null && (event.pointerId ?? 1) === touchInput.aimPointer) {
+    touchInput.aimPointer = null;
+    touchInput.aimX = 0;
+    touchInput.aimY = 0;
+    if (aimJoystickThumb) aimJoystickThumb.style.transform = 'translate(0, 0)';
+    pointer.down = false;
+    if (!isFiring()) game.radBeamActive = false;
+  }
+  if (touchInput.joystickPointer !== null && (event.pointerId ?? 1) === touchInput.joystickPointer) {
+    touchInput.joystickPointer = null;
+    touchInput.dx = 0;
+    touchInput.dy = 0;
+    if (joystickThumb) joystickThumb.style.transform = 'translate(0, 0)';
+  }
   if (game.managerMode && managerDrag) finishManagerDrag(event);
 });
 window.addEventListener('pointercancel', clearControlInput);
+window.addEventListener('orientationchange', () => {
+  clearControlInput();
+  updateMobileOrientation();
+});
+window.addEventListener('resize', clearControlInput);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearControlInput();
+});
 ui.managerInventory?.addEventListener('pointerdown', event => {
   const item = event.target.closest('[data-manager-item]');
   if (!game.managerMode || !item || item.disabled) return;
@@ -2631,6 +2921,7 @@ function showMainMenu() {
   saveSlotsPanel.classList.add('hidden');
   howToPlay.classList.add('hidden');
   changeLog.classList.add('hidden');
+  devicePicker?.classList.add('hidden');
   mainMenu.classList.remove('hidden');
   const lastSlot = saveData.lastSlot;
   continueButton.disabled = !savesReady || !Number.isInteger(lastSlot) || !readSaveSlots()[lastSlot];
@@ -2781,22 +3072,7 @@ function restoreGame(savedState) {
       && ['workbench', 'furnace', 'bountyBoard'].includes(station.type)
       && Number.isFinite(station.x) && Number.isFinite(station.y))
     : [];
-  restored.questState = {
-    ...defaults.questState,
-    ...(parsed.questState || {}),
-    counters: { ...defaults.questState.counters, ...(parsed.questState?.counters || {}) },
-    active: Array.isArray(parsed.questState?.active) ? parsed.questState.active.filter(Boolean) : [],
-    completed: Array.isArray(parsed.questState?.completed) ? parsed.questState.completed : [],
-    available: Array.isArray(parsed.questState?.available) ? parsed.questState.available.filter(Boolean) : [],
-    bounties: Array.isArray(parsed.questState?.bounties) ? parsed.questState.bounties.filter(Boolean) : []
-  };
-  restored.questState.armorerContractsCompleted = parsed.questState?.armorerContractsCompleted
-    ?? restored.questState.completed.filter(id => id.startsWith('hold-the-line-')).length;
-  [...restored.questState.active, ...restored.questState.available, ...restored.questState.bounties].forEach(quest => {
-    const template = [...questTemplates, ...bountyTemplates].find(candidate => quest.id.startsWith(`${candidate.id}-`));
-    if (!quest.reward && template) quest.reward = template.reward;
-    if (quest.npcId === 'armorer') quest.armorerRepReward ??= 25;
-  });
+  restored.questState = normalizeQuestState(parsed.questState || defaults.questState, defaults.questState);
   restored.questState.active.forEach(quest => {
     quest.baseline ??= questObjectiveTotal(quest, restored.questState) - Math.min(quest.amount, quest.progress || 0);
     if (quest.timeLimit) quest.remainingSeconds ??= quest.timeLimit;
@@ -3228,11 +3504,13 @@ sizeInput.addEventListener('change', () => {
   if ([16, 22, 32].includes(size)) updateSettings({ ...settings, crosshairSize: size });
 });
 applyDisplaySettings();
+chooseMobileButton?.addEventListener('click', () => chooseDeviceMode('mobile'));
+choosePcButton?.addEventListener('click', () => chooseDeviceMode('pc'));
 resumeButton?.addEventListener('click', () => {
   if (game.paused) togglePause();
 });
 mainMenuButton?.addEventListener('click', returnToMainMenu);
-showMainMenu();
+showDevicePicker();
 saveStorageReady.then(() => {
   const lastSlot = saveData.lastSlot;
   continueButton.disabled = !Number.isInteger(lastSlot) || !readSaveSlots()[lastSlot];
@@ -3422,8 +3700,7 @@ function loadAdminScenario(scenario) {
     game.epilogue.portalFound = false;
     if (game.campaign.completed.includes('first-light') && !campaignBeacon()) finishBeaconRepair(game.beaconStations[0]);
     game.campaign.beaconId = campaignBeacon()?.id ?? null;
-    const contact = sanctuaryNpcDefinitions.findIndex(npc => npc.id === campaignMissions[missionIndex].npcId);
-    const { x, y } = getSanctuaryNpcPositions()[contact];
+    const { x, y } = getSanctuaryNpcPositionById(campaignMissions[missionIndex].npcId) || { x: 0, y: 0 };
     teleportPlayer(x, y);
     game.enemies.push(createVoidStalker());
   } else {
@@ -5714,7 +5991,7 @@ function toggleStation() {
   const questSource = getNearbyQuestSource();
   if (questSource) {
     updateStationUI();
-    renderQuestDialog(questSource);
+    renderQuestDialog(questSource, questDialog?.hidden);
     return;
   }
   const nearbyStation = getNearbyStation();
@@ -6635,6 +6912,9 @@ function drawSanctuaryBuildStations() {
 }
 function getSanctuaryNpcPositions(time = game.elapsedTime) {
   const positions = sanctuaryNpcDefinitions.map((npc, index) => getSanctuaryNpcPosition(npc, index, time));
+  return clampSeparatedSanctuaryNpcPositions(separateSanctuaryNpcPositions(positions));
+}
+function separateSanctuaryNpcPositions(positions) {
   for (let pass = 0; pass < 2; pass++) {
     for (let first = 0; first < positions.length; first++) {
       for (let second = first + 1; second < positions.length; second++) {
@@ -6652,6 +6932,15 @@ function getSanctuaryNpcPositions(time = game.elapsedTime) {
     }
   }
   return positions;
+}
+function clampSeparatedSanctuaryNpcPositions(positions) {
+  const radius = beaconRegionRadius - 80;
+  return positions.map(position => {
+    const distance = Math.hypot(position.x, position.y);
+    if (distance <= radius) return position;
+    const scale = radius / distance;
+    return { x: position.x * scale, y: position.y * scale };
+  });
 }
 function drawSanctuaryNpcs() {
   const camX = game.camera.x - canvas.clientWidth / 2;
@@ -6780,48 +7069,37 @@ function getNpcConversationLine(first, second, time) {
     ]
   };
   const roleKey = [left.id, right.id].sort().join('-');
-  let pool = conversations.fallback;
-  if (game.health <= 35) pool = conversations.emergency;
-  else if (game.enemies.length >= 12) pool = conversations.horde;
-  else if (ready) pool = conversations.ready;
-  else if (active.length) pool = conversations.quest;
-  else if (game.salvage >= 20 || Object.values(game.inventory).some(amount => amount >= 8)) pool = conversations.salvage;
-  else if (game.relics > 0 || game.atlasCrystals > 0) pool = conversations.relic;
-  else if (game.currentSector >= 4 || biome.key === 'void') pool = conversations.deep;
-  else if (conversations.roles[roleKey]) return conversations.roles[roleKey];
+  const dialogueRules = [
+    { id: 'emergency', condition: () => game.health <= 35, lines: conversations.emergency },
+    { id: 'horde', condition: () => game.enemies.length >= 12, lines: conversations.horde },
+    { id: 'ready', condition: () => ready > 0, lines: conversations.ready },
+    { id: 'quest', condition: () => active.length > 0, lines: conversations.quest },
+    { id: 'salvage', condition: () => game.salvage >= 20 || Object.values(game.inventory).some(amount => amount >= 8), lines: conversations.salvage },
+    { id: 'relic', condition: () => game.relics > 0 || game.atlasCrystals > 0, lines: conversations.relic },
+    { id: 'deep', condition: () => game.currentSector >= 4 || biome.key === 'void', lines: conversations.deep },
+    { id: 'role', condition: () => Boolean(conversations.roles[roleKey]), lines: conversations.roles[roleKey] ? [conversations.roles[roleKey]] : [] }
+  ];
+  const poolRule = dialogueRules.find(rule => rule.condition());
+  const pool = poolRule?.lines || conversations.fallback;
   return pool[(Math.floor(time / 4) + first * 3 + second) % pool.length];
 }
 function getSanctuaryNpcPosition(npc, index, time = game.elapsedTime) {
   const cycleDuration = 240;
   const cycle = Math.floor(time / cycleDuration);
   const cycleProgress = (time % cycleDuration) / cycleDuration;
-  const randomPoint = (salt) => {
-    const value = Math.sin((cycle + salt * 17.31 + index * 41.73) * 12.9898) * 43758.5453;
+  const home = npc.home || { x: 0, y: 0 };
+  const randomPoint = (pointCycle, salt) => {
+    const value = Math.sin((pointCycle + salt * 17.31 + index * 41.73) * 12.9898) * 43758.5453;
     return value - Math.floor(value);
   };
-  const point = (pointIndex, salt = 0) => {
-    const patrolPoints = [
-      { x: -650, y: -420 }, { x: -180, y: -760 }, { x: 420, y: -620 },
-      { x: 760, y: -80 }, { x: 520, y: 560 }, { x: -120, y: 760 },
-      { x: -700, y: 300 }, { x: -260, y: 160 }
-    ];
-    if (pointIndex >= 0 && pointIndex < patrolPoints.length) return patrolPoints[(pointIndex + index * 2) % patrolPoints.length];
-    const angle = randomPoint(salt + 1) * Math.PI * 2;
-    const radius = 120 + randomPoint(salt + 2) * (beaconRegionRadius - 360);
-    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+  const randomWanderPoint = (pointCycle, salt = 0) => {
+    const angle = randomPoint(pointCycle, salt + 1) * Math.PI * 2;
+    const radius = 120 + randomPoint(pointCycle, salt + 2) * (beaconRegionRadius - 360);
+    return { x: home.x + Math.cos(angle) * radius * .35, y: home.y + Math.sin(angle) * radius * .35 };
   };
-  const previousCycle = cycle - 1;
-  const previousRandom = (salt) => {
-    const value = Math.sin((previousCycle + salt * 17.31 + index * 41.73) * 12.9898) * 43758.5453;
-    return value - Math.floor(value);
-  };
-  const previousWander = (() => {
-    const angle = previousRandom(20) * Math.PI * 2;
-    const radius = 120 + previousRandom(21) * (beaconRegionRadius - 360);
-    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
-  })();
-  const patrolPoint = point(index % 4);
-  const nextPatrolPoint = point((index + 1) % 4);
+  const previousWander = randomWanderPoint(cycle - 1, 20);
+  const patrolPoint = npc.patrol?.[0] || home;
+  const nextPatrolPoint = npc.patrol?.[1] || patrolPoint;
   const socialPair = Math.floor(index / 2);
   const socialAngle = socialPair * Math.PI / 2;
   const socialCenter = { x: Math.cos(socialAngle) * 520, y: Math.sin(socialAngle) * 520 };
@@ -6831,7 +7109,7 @@ function getSanctuaryNpcPosition(npc, index, time = game.elapsedTime) {
     x: socialCenter.x + Math.cos(socialOffsetAngle) * socialOffset,
     y: socialCenter.y + Math.sin(socialOffsetAngle) * socialOffset
   };
-  const wanderPoint = point(-1, 20);
+  const wanderPoint = randomWanderPoint(cycle, 20);
   const segment = cycleProgress < .2
     ? { from: previousWander, to: patrolPoint, start: 0, end: .2 }
     : cycleProgress < .4
@@ -7181,6 +7459,10 @@ function drawManagerView() {
 function loop(now) {
   const dt = Math.min((now - lastTime) / 1000, .04);
   lastTime = now;
+  if (mobilePortrait) {
+    animation = requestAnimationFrame(loop);
+    return;
+  }
   if (mapOpen) {
     drawMap();
     drawHazardMap();
@@ -7286,8 +7568,8 @@ function update(dt) {
   const p = game.player;
   const previousX = p.x;
   const previousY = p.y;
-  const dx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
-  const dy = (keys.s ? 1 : 0) - (keys.w ? 1 : 0);
+  const dx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0) + touchInput.dx;
+  const dy = (keys.s ? 1 : 0) - (keys.w ? 1 : 0) + touchInput.dy;
   const length = Math.hypot(dx, dy) || 1;
   const movementEffects = getBiome(p.x, p.y).effects;
   const armor = getArmorEffects();
@@ -7301,7 +7583,12 @@ function update(dt) {
   p.y += dy / length * (keys.shift ? 390 : 220) * movementEffects.moveMultiplier * (armor.moveMultiplier || 1) * enemySlowMultiplier * dt;
   if (game.epilogue.dungeon) constrainDungeonPosition(p);
   updateDeepVoid(dt);
-  p.angle = Math.atan2(pointer.y - canvas.clientHeight / 2, pointer.x - canvas.clientWidth / 2);
+  if (deviceMode === 'mobile' && touchInput.aimPointer !== null
+      && Math.hypot(touchInput.aimX, touchInput.aimY) > 0) {
+    p.angle = Math.atan2(touchInput.aimY, touchInput.aimX);
+  } else {
+    p.angle = Math.atan2(pointer.y - canvas.clientHeight / 2, pointer.x - canvas.clientWidth / 2);
+  }
 
   game.camera.x += (p.x - game.camera.x) * Math.min(1, dt * 7);
   game.camera.y += (p.y - game.camera.y) * Math.min(1, dt * 7);

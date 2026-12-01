@@ -644,6 +644,7 @@ test('Armorer contracts scale and preserve their reputation reward through saves
   `);
   assert.equal(run('game.armorerRep'), 25);
   assert.equal(run('game.questState.armorerContractsCompleted'), 1);
+  assert.equal(run('game.questState.armorerContractTier'), 1);
   assert.equal(run("game.questState.available.find(q => q.npcId === 'armorer').amount"), 120);
   assert.equal(run("game.questState.available.find(q => q.npcId === 'armorer').armorerRepReward"), 30);
   run(`
@@ -652,6 +653,7 @@ test('Armorer contracts scale and preserve their reputation reward through saves
     for (let i = 0; i < 10; i++) ensureQuestState();
   `);
   assert.equal(run('game.armorerRep'), 55);
+  assert.equal(run('game.questState.armorerContractTier'), 2);
   assert.equal(run("game.questState.available.filter(q => q.npcId === 'armorer').length"), 1);
 });
 
@@ -1403,6 +1405,21 @@ test('quests only count post-acceptance actions, including fresh exploration', (
   assert.equal(run('game.questState.active[1].progress'), 2);
 });
 
+test('quest state abandonment centralizes offer and active state updates', () => {
+  const { run } = loadGame();
+  run(`
+    const story = game.questState.available[0];
+    acceptQuest(story.id);
+    const bountiesBefore = game.questState.bounties.length;
+  `);
+  assert.equal(run('abandonQuest("missing-quest")'), false);
+  assert.equal(run('game.questState.active.length'), 1);
+  assert.equal(run('abandonQuest(game.questState.active[0].id)'), true);
+  assert.equal(run('game.questState.active.length'), 0);
+  assert.equal(run('game.questState.available.some(quest => quest.templateId === "supply-run")'), true);
+  assert.equal(run('game.questState.bounties.length'), run('bountiesBefore'));
+});
+
 test('timed quests survive pauses, maps, offline time, and expire without duplicate offers', () => {
   const { run } = loadGame();
   run(`
@@ -1684,6 +1701,141 @@ test('boss relic drops count and automated turret kills do not advance kill ques
   assert.equal(run('game.questState.counters.relics'), 1);
 });
 
+test('mobile device mode enables touch controls and centralizes touch reset', () => {
+  const { run } = loadGame();
+  run(`
+    chooseDeviceMode('mobile');
+    touchInput.dx = .75;
+    touchInput.dy = -.5;
+    touchInput.aimX = 1;
+    touchInput.aimY = 0;
+  `);
+  assert.equal(run('deviceMode'), 'mobile');
+  assert.equal(run('gameShell.classList.contains("touch-mode")'), true);
+  assert.equal(run('gameShell.classList.contains("pc-mode")'), false);
+  assert.equal(run('touchInput.dx'), .75);
+  run('clearControlInput();');
+  assert.equal(run('touchInput.dx'), 0);
+  assert.equal(run('touchInput.dy'), 0);
+  assert.equal(run('touchInput.joystickPointer'), null);
+  assert.equal(run('touchInput.aimPointer'), null);
+  assert.equal(run('touchInput.aimX'), 0);
+  assert.equal(run('touchInput.aimY'), 0);
+  run(`
+    touchInput.aimPointer = 7;
+    touchInput.aimX = 1;
+    touchInput.aimY = 0;
+  `);
+  assert.equal(run('isFiring()'), true);
+  run('clearControlInput();');
+  assert.equal(run('isFiring()'), false);
+  assert.equal(run('localStorage.getItem("horde-device-mode")'), null);
+});
+
+test('choosing Mobile requests fullscreen immediately, while PC leaves it alone', async () => {
+  const { run } = loadGame();
+  run(`
+    document.documentElement = document.createElement('html');
+    let fullscreenRequests = 0;
+    document.documentElement.requestFullscreen = function () {
+      fullscreenRequests++;
+      document.fullscreenElement = this;
+      return Promise.resolve();
+    };
+    choosePcButton.click();
+  `);
+  assert.equal(run('fullscreenRequests'), 0);
+  run('chooseMobileButton.click();');
+  assert.equal(run('fullscreenRequests'), 1);
+  assert.equal(run('document.fullscreenElement === document.documentElement'), true);
+  await run('requestMobileFullscreen();');
+  assert.equal(run('fullscreenRequests'), 1);
+  assert.equal(run('document.querySelector("#mobile-fullscreen-status").hidden'), true);
+  run(`
+    document.fullscreenElement = null;
+    delete document.documentElement.requestFullscreen;
+    document.documentElement.webkitRequestFullscreen = function () {
+      fullscreenRequests++;
+      document.webkitFullscreenElement = this;
+    };
+  `);
+  await run('requestMobileFullscreen();');
+  assert.equal(run('fullscreenRequests'), 2);
+  assert.equal(run('document.webkitFullscreenElement === document.documentElement'), true);
+});
+
+test('unsupported and rejected mobile fullscreen requests show a notice without blocking play', async () => {
+  const { run } = loadGame();
+  run(`
+    window.innerWidth = 1280; window.innerHeight = 720;
+    document.documentElement = document.createElement('html');
+    chooseMobileButton.click();
+  `);
+  assert.equal(run('document.querySelector("#mobile-fullscreen-status").hidden'), false);
+  assert.equal(run('gameShell.inert'), false);
+  assert.equal(run('mainMenu.classList.contains("hidden")'), false);
+  run(`
+    document.documentElement.requestFullscreen = () => Promise.reject(new Error('Permission denied'));
+  `);
+  await run('requestMobileFullscreen();');
+  assert.equal(run('document.querySelector("#mobile-fullscreen-status").hidden'), false);
+  assert.match(run('document.querySelector("#mobile-fullscreen-status").textContent'), /FULLSCREEN UNAVAILABLE/);
+  assert.equal(run('gameShell.inert'), false);
+});
+
+test('mobile portrait blocks gameplay and rotation restores the previous pause state', () => {
+  const { run } = loadGame();
+  run(`
+    window.innerWidth = 390; window.innerHeight = 844;
+    chooseDeviceMode('mobile');
+    game.crafting = { recipeKey: 'medkit', quantity: 1, remaining: 3, total: 4 };
+    const elapsedBeforeRotation = game.elapsedTime;
+    loop(1040);
+  `);
+  assert.equal(run('document.querySelector("#rotate-device").hidden'), false);
+  assert.equal(run('gameShell.inert'), true);
+  assert.equal(run('handleControlPress("fire")'), false);
+  assert.equal(run('game.crafting.remaining'), 3);
+  assert.equal(run('game.elapsedTime'), run('elapsedBeforeRotation'));
+  run(`
+    touchInput.aimPointer = 7; touchInput.aimX = 1; touchInput.dx = 1;
+    window.innerWidth = 1280; window.innerHeight = 720;
+    resize();
+  `);
+  assert.equal(run('document.querySelector("#rotate-device").hidden'), true);
+  assert.equal(run('gameShell.inert'), false);
+  assert.equal(run('touchInput.dx'), 0);
+  assert.equal(run('isFiring()'), false);
+  run('loop(1080);');
+  assert.ok(run('game.crafting.remaining < 3'));
+  assert.ok(run('game.elapsedTime > elapsedBeforeRotation'));
+  run(`
+    game.paused = true;
+    window.innerWidth = 390; window.innerHeight = 844; resize();
+    window.innerWidth = 844; window.innerHeight = 390; resize();
+    const craftingBeforePausedFrame = game.crafting.remaining;
+    loop(1120);
+  `);
+  assert.equal(run('mobilePortrait'), false);
+  assert.equal(run('game.paused'), true);
+  assert.equal(run('game.crafting.remaining'), run('craftingBeforePausedFrame'));
+  run(`
+    window.innerWidth = 390; window.innerHeight = 844;
+    chooseDeviceMode('pc');
+  `);
+  assert.equal(run('mobilePortrait'), false);
+  assert.equal(run('document.querySelector("#rotate-device").hidden'), true);
+});
+
+test('mobile CSS provides landscape layout and respects safe areas', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  assert.match(css, /@media \(orientation: landscape\)/);
+  assert.match(css, /env\(safe-area-inset-/);
+  assert.match(css, /height:\s*100dvh/);
+  assert.match(css, /\.touch-mode\s+\.touch-actions/);
+  assert.match(css, /\.touch-mode\s+\.aim-joystick/);
+});
+
 test('NPC drawing, prompts, and interactions use the same positions and pause with gameplay', () => {
   const { run, drawingCalls } = loadGame();
   run(`
@@ -1698,6 +1850,141 @@ test('NPC drawing, prompts, and interactions use the same positions and pause wi
     && call[2] === position.x && call[3] === position.y + 44));
   run('game.paused = true; loop(900000);');
   assert.equal(run('JSON.stringify(getSanctuaryNpcPositions()) === JSON.stringify(positions)'), true);
+});
+
+test('NPC placement data owns each sanctuary patrol and home position', () => {
+  const { run } = loadGame();
+  run(`
+    const originalNpcHome = { ...sanctuaryNpcDefinitions[0].home };
+    const npcPositionBeforeHomeChange = getSanctuaryNpcPositions(190)[0];
+    sanctuaryNpcDefinitions[0].home = { x: 900, y: 700 };
+    const npcPositionAfterHomeChange = getSanctuaryNpcPositions(190)[0];
+    sanctuaryNpcDefinitions[0].home = originalNpcHome;
+  `);
+  assert.equal(run('npcPositionAfterHomeChange.x !== npcPositionBeforeHomeChange.x'), true);
+  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.home && npc.patrol?.length === 2)'), true);
+});
+
+test('NPC movement stays continuous across patrol cycle boundaries', () => {
+  const { run } = loadGame();
+  run(`
+    const npcCycleDistances = [240, 480].flatMap(boundary =>
+      sanctuaryNpcDefinitions.map((npc, index) => {
+        const before = getSanctuaryNpcPosition(npc, index, boundary - .001);
+        const after = getSanctuaryNpcPosition(npc, index, boundary + .001);
+        return Math.hypot(after.x - before.x, after.y - before.y);
+      })
+    );
+  `);
+  assert.equal(run('npcCycleDistances.every(distance => distance < 1)'), true);
+});
+
+test('NPC positioning separates schedules and clamps all positions to sanctuary bounds', () => {
+  const { run } = loadGame();
+  run(`
+    const scheduled = sanctuaryNpcDefinitions.map((npc, index) => getSanctuaryNpcPosition(npc, index, 135));
+    const separated = separateSanctuaryNpcPositions(scheduled.map(position => ({ ...position })));
+    const clamped = clampSeparatedSanctuaryNpcPositions([
+      { x: beaconRegionRadius * 2, y: beaconRegionRadius * 2 },
+      ...separated
+    ]);
+  `);
+  assert.equal(run('clamped.every(position => Math.hypot(position.x, position.y) <= beaconRegionRadius - 79)'), true);
+  assert.ok(run('Math.hypot(clamped[0].x, clamped[0].y) > 0'));
+});
+
+test('NPC dialogue uses ordered rule priority and role-pair fallback', () => {
+  const { run } = loadGame();
+  run(`
+    game.health = 10;
+    game.enemies = Array.from({ length: 12 }, () => ({}));
+    game.questState.active = [{ progress: 1, amount: 1 }];
+  `);
+  const emergencyLines = [
+    'THE RUNNER LOOKS HALF-DEAD. SEND THE MEDIC.',
+    'THEIR VITALS ARE LOW. KEEP A MEDKIT READY.',
+    'NO MISSION IS WORTH LOSING THE RUNNER.',
+    'WE SHOULD HAVE BUILT A LARGER MEDICAL STOCKPILE.'
+  ];
+  assert.ok(emergencyLines.includes(run('getNpcConversationLine(0, 1, 0)')));
+  run(`
+    game.health = 100;
+    game.enemies = [];
+    game.questState.active = [];
+    game.salvage = 0;
+    Object.keys(game.inventory).forEach(key => game.inventory[key] = 0);
+    game.relics = 0;
+    game.atlasCrystals = 0;
+    game.currentSector = 0;
+  `);
+  assert.equal(run('getNpcConversationLine(0, 1, 0)'), 'SUPPLIES FIRST. FIREPOWER SECOND. BOTH ARE RUNNING LOW.');
+});
+
+test('quest dialog interaction dialogue stays stable until a new opening', () => {
+  const { run } = loadGame();
+  run(`
+    Math.random = () => 0;
+    questDialogLineCache.clear();
+    renderQuestDialog('quartermaster', true);
+    const firstLine = questDialog.querySelector('.quest-dialog-inner p').textContent;
+    Math.random = () => .99;
+    renderQuestDialog('quartermaster');
+    const rerenderLine = questDialog.querySelector('.quest-dialog-inner p').textContent;
+  `);
+  assert.equal(run('rerenderLine === firstLine'), true);
+  run(`
+    closeQuestDialog();
+    renderQuestDialog('quartermaster', true);
+  `);
+  assert.equal(run('questDialogLineCache.get("quartermaster")'), 'Every expedition should pay for the next one.');
+});
+
+test('quests carry explicit template, kind and level metadata', () => {
+  const { run } = loadGame();
+  run(`
+    const story = createQuestFromTemplate(questTemplates[0], 3);
+    const bounty = createQuestFromTemplate(bountyTemplates[0], 4, true);
+    const armorer = createArmorerContract(2);
+  `);
+  assert.equal(run('story.templateId'), 'supply-run');
+  assert.equal(run('story.kind'), 'story');
+  assert.equal(run('story.level'), 3);
+  assert.equal(run('bounty.templateId'), 'bounty-horde');
+  assert.equal(run('bounty.kind'), 'bounty');
+  assert.equal(run('bounty.level'), 4);
+  assert.equal(run('armorer.templateId'), 'hold-the-line');
+  assert.equal(run('armorer.kind'), 'armorer');
+  assert.equal(run('armorer.level'), 2);
+});
+
+test('quest save normalization rejects bad counters and removes malformed quest entries', () => {
+  const { run } = loadGame();
+  run(`
+    const invalidCounterCandidate = deserializeGame(serializeGame());
+    invalidCounterCandidate.questState.counters.kills = -1;
+  `);
+  assert.throws(() => run('restoreGame(JSON.stringify(invalidCounterCandidate, (_key, value) => value instanceof Set ? [...value] : value))'));
+  run(`
+    const malformedQuestCandidate = deserializeGame(serializeGame());
+    malformedQuestCandidate.questState.available = [
+      null,
+      { id: 'broken', templateId: 'missing-template', kind: 'story', level: 0, amount: 12, progress: 0 },
+      { ...createQuestFromTemplate(questTemplates[0], 0), amount: NaN }
+    ];
+    malformedQuestCandidate.questState.active = [];
+    malformedQuestCandidate.questState.bounties = [];
+  `);
+  assert.equal(run('restoreGame(JSON.stringify(malformedQuestCandidate, (_key, value) => value instanceof Set ? [...value] : value)).questState.available.length'), 0);
+});
+
+test('NPC definitions separate identity, quest, campaign and service capabilities', () => {
+  const { run } = loadGame();
+  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.questTemplateIds && npc.campaignMissionIds && Object.hasOwn(npc, "serviceProjectId"))'), true);
+  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.questTemplateIds.every(id => questTemplates.some(template => template.id === id)))'), true);
+  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.campaignMissionIds.every(id => campaignMissions.some(mission => mission.id === id)))'), true);
+  assert.equal(run('questNpcById("quartermaster").name'), 'QUARTERMASTER');
+  assert.equal(run('questNpcById("unknown-npc")'), null);
+  assert.equal(run('getSanctuaryNpcIndex("mechanic")'), 4);
 });
 
 test('map rings follow the actual sector boundaries', () => {

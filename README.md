@@ -4,6 +4,10 @@ Open `index.html` directly in a browser to play the game.
 
 Open **How to Play** from the main menu for a guide to controls, campaign progression, and backups. **Change Log** lists the latest additions and gameplay fixes without revealing the story ending.
 
+Choose **Mobile** or **PC** on each page launch; this choice is not stored. Mobile controls use landscape orientation (16:9 and wider screens), with a left movement joystick and a right aim-and-fire joystick. Portrait orientation shows a rotate-device screen and freezes the run, including crafting and timers. Rotating back restores the previous play or pause state with both sticks released.
+
+Selecting **Mobile** requests browser fullscreen automatically. Browsers that do not support or allow fullscreen show a notice and keep landscape play available. The weapon hotbar sits at the bottom between the joysticks, with the six action buttons in one horizontal row directly above it.
+
 Use **WASD** to move, the mouse to aim and fire, **E** to interact with stations, and **M** to open the full map. The map pauses gameplay, centers on your character, and shows names for discovered biomes when hovered. From the beacon sanctuary or a repaired beacon station, click another repaired station or the sanctuary on the map to fast travel. Sector 4 contains four ruined beacon stations, each with a 20 m radius. Repair one from its station menu using its listed resource costs to block biome effects and gain 1.5 HP/s regeneration, a crafting table, and four automated turrets.
 
 ## Quests and blueprints
