@@ -4,7 +4,10 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '..', 'game.js'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const browserScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), ([, filename]) => ({
+  filename, source: fs.readFileSync(path.join(__dirname, '..', filename), 'utf8')
+}));
 
 function createSaveLocks() {
   let queue = Promise.resolve();
@@ -99,11 +102,157 @@ function loadGame({ storage = new Map(), indexedDB, blockLocalStorage = false, l
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {}
   });
-  vm.runInContext(source, sandbox, { filename: 'game.js' });
+  for (const { filename, source } of browserScripts) {
+    vm.runInContext(source, sandbox, { filename });
+  }
   const run = script => vm.runInContext(script, sandbox);
   run('start();');
   return { run, drawingCalls, downloads };
 }
+
+test('world event lifecycle runs without a DOM and owns event state transitions', () => {
+  const sandbox = vm.createContext({ window: {} });
+  const moduleScript = browserScripts.find(({ filename }) => filename === 'src/world/world-events.js');
+  assert.ok(moduleScript, 'the page must load the world event module');
+  vm.runInContext(moduleScript.source, sandbox, { filename: moduleScript.filename });
+  const model = sandbox.window.FTHWorldEvents;
+  const state = model.freshWorldEvents();
+  const event = {
+    id: 1, type: 'horde', sector: 1, x: 2000, y: 0, originX: 2000, originY: 0,
+    roamTime: 0, remaining: 480, discovered: true, active: false, step: 0, wave: 0,
+    waveStarted: false, queue: [], delay: 0, defenseLeft: 0, spawnSerial: 0, ammoType: 'pistolAmmo'
+  };
+  state.nextId = 2;
+  state.events.push(event);
+  const started = model.interact(state, {
+    player: { x: event.x, y: event.y }, interactionRadius: 95, busy: false, ammoType: 'smgAmmo'
+  });
+  assert.equal(started.started, true);
+  assert.equal(event.ammoType, 'smgAmmo');
+  assert.equal(event.queue.length, 6);
+  const result = model.advance(state, 2, {
+    player: { x: event.x, y: event.y }, campaignBusy: false, eventRadius: 900,
+    getEnemyCount: () => 0, spawnEnemy: () => true, generateEvent: () => false,
+    random: () => 0, canComplete: () => true
+  });
+  assert.equal(result.completed[0], event);
+  assert.equal(state.events.length, 0);
+  assert.equal(state.completed.horde, 1);
+});
+
+test('dungeon state owns checkpoints, room gates, relay sequence, and clear transitions without a DOM', () => {
+  const sandbox = vm.createContext({ window: {} });
+  const moduleScript = browserScripts.find(({ filename }) => filename === 'src/dungeon/dungeon-state.js');
+  assert.ok(moduleScript, 'the page must load the dungeon state module');
+  vm.runInContext(moduleScript.source, sandbox, { filename: moduleScript.filename });
+  const model = sandbox.window.FTHDungeonState;
+  const dungeon = model.createDungeon({});
+  assert.equal(dungeon.checkpoint, 'entry');
+  assert.equal(model.isDoorLocked(dungeon, 'works'), false);
+
+  const works = model.switchRoom(dungeon, 'works', 'entry');
+  assert.deepEqual(Array.from(works.spawnVariants), [0, 0, 1, 1, 2]);
+  assert.equal(dungeon.checkpoint, 'entry');
+  assert.equal(model.isDoorLocked(dungeon, 'stores'), true);
+  assert.equal(model.isDoorLocked(dungeon, 'entry'), false);
+  assert.equal(model.markRoomCleared(dungeon, 1), false);
+  assert.equal(model.markRoomCleared(dungeon, 0), true);
+  assert.equal(model.isDoorLocked(dungeon, 'stores'), false);
+
+  model.switchRoom(dungeon, 'staging', 'ward');
+  assert.equal(dungeon.checkpoint, 'staging');
+  const arena = model.switchRoom(dungeon, 'arena', 'staging');
+  assert.equal(arena.spawnBoss, true);
+  assert.equal(model.isDoorLocked(dungeon, 'exit'), true);
+  dungeon.victory = true;
+  assert.equal(model.isDoorLocked(dungeon, 'exit'), false);
+
+  dungeon.room = 'relay';
+  assert.equal(model.advanceRelay(dungeon, 'AMBER'), 0);
+  assert.equal(model.advanceRelay(dungeon, 'BLUE'), 1);
+  assert.equal(model.advanceRelay(dungeon, 'WHITE'), 0);
+  assert.equal(model.advanceRelay(dungeon, 'BLUE'), 1);
+  assert.equal(model.advanceRelay(dungeon, 'AMBER'), 2);
+  assert.equal(model.advanceRelay(dungeon, 'WHITE'), 3);
+  assert.equal(model.isDoorLocked(dungeon, 'ward'), false);
+});
+
+test('Foreman state owns phase changes, attack selection, and reinforcement waves without a DOM', () => {
+  const sandbox = vm.createContext({ window: {} });
+  const moduleScript = browserScripts.find(({ filename }) => filename === 'src/dungeon/foreman-state.js');
+  assert.ok(moduleScript, 'the page must load the Foreman state module');
+  vm.runInContext(moduleScript.source, sandbox, { filename: moduleScript.filename });
+  const model = sandbox.window.FTHForemanState;
+  const foreman = model.createForemanState(1000, -125, 660);
+
+  foreman.hp = 440;
+  assert.equal(model.advancePhase(foreman), 2);
+  assert.equal(foreman.r, 49);
+  foreman.hp = 220;
+  assert.equal(model.advancePhase(foreman), 3);
+  assert.equal(foreman.r, 68);
+  assert.equal(model.beginAttack(foreman, { x: 1200, y: 0 }, { w: 1200, h: 700 }, 1000), 210);
+  assert.equal(foreman.attack, 'grid');
+  assert.equal(foreman.zones.length, 11);
+
+  const mover = model.createForemanState(1000, -125, 660);
+  mover.phase = 2;
+  mover.moveState = 'windup';
+  mover.attack = 'charge';
+  mover.moveTimer = 0;
+  assert.equal(model.advanceMove(mover, 0).type, 'charge-start');
+  assert.equal(mover.moveTimer, .65);
+  assert.equal(mover.chargeHit, false);
+  const charge = model.advanceMove(mover, .25);
+  assert.equal(charge.type, 'charge');
+  assert.equal(charge.duration, .25);
+  const finalCharge = model.advanceMove(mover, .5);
+  assert.equal(finalCharge.duration, .4);
+  assert.equal(mover.moveState, 'recover');
+  assert.equal(mover.moveTimer, 1.15);
+  assert.equal(model.advanceMove(mover, .4).approach, true);
+  assert.equal(model.advanceMove(mover, 1).type, 'begin-attack');
+  mover.moveState = 'windup';
+  mover.attack = 'slam';
+  mover.moveTimer = .5;
+  assert.equal(model.advanceMove(mover, .5).type, 'attack');
+  assert.equal(mover.moveState, 'impact');
+  assert.equal(mover.moveTimer, .24);
+  assert.equal(model.advanceMove(mover, .3).type, 'recovered');
+  assert.equal(mover.moveTimer, 1.2);
+
+  const phase = model.phaseFor(foreman.phase);
+  const spawned = [];
+  foreman.waveTimer = 0;
+  const updateHorde = (dt, player) => model.advanceHorde(foreman, dt, phase, {
+    getLiving: () => 0, player, arena: { w: 1200, h: 700 }, origin: 1000, random: () => 0,
+    spawn: (type, x, y) => { spawned.push({ type, x, y }); return false; }
+  });
+  assert.equal(updateHorde(0, { x: 1000, y: 0 }).warning, true);
+  assert.equal(foreman.waveGates.length, 4);
+  assert.equal(updateHorde(1.15, { x: 1000, y: 0 }).spawned, 8);
+  assert.equal(foreman.wave, 1);
+  assert.equal(spawned.length, 8);
+  assert.ok(spawned.every(({ type }) => type === 'skirmisher'));
+
+  foreman.attack = 'burst';
+  foreman.chargeAngle = 0;
+  const volley = model.attackEffects(foreman, { x: 1000, y: 0 });
+  assert.equal(volley.projectiles.length, 16);
+  assert.equal(volley.projectiles[0].damage, 17);
+  assert.equal(volley.damage, 0);
+  foreman.phase = 1;
+  foreman.attack = 'sweep';
+  foreman.zones = [{ x: 1000, y: 0, w: 156, h: 700 }];
+  assert.equal(model.attackEffects(foreman, { x: 1000, y: 0 }).damage, 25);
+  assert.equal(model.attackEffects(foreman, { x: 1080, y: 0 }).damage, 0);
+
+  const epilogue = { firstClear: false, dungeon: { victory: false } };
+  assert.equal(model.completeForeman(epilogue), true);
+  assert.equal(epilogue.firstClear, true);
+  assert.equal(epilogue.dungeon.victory, true);
+  assert.equal(model.completeForeman(epilogue), false);
+});
 
 function createSaveDatabase() {
   const records = new Map();
@@ -1333,6 +1482,50 @@ test('the Foreman locks attack targets during wind-up and only hits once per cha
   assert.equal(run('foreman.moveState'), 'recover');
 });
 
+test('Foreman volleys and marked zones resolve their attack effects correctly', () => {
+  const { run } = loadGame();
+  run(`
+    enterDungeon();
+    switchDungeonRoom('arena', 'staging');
+    const foreman = game.enemies[0];
+    function triggerAttack(attack, phase, zones = []) {
+      foreman.phase = phase;
+      foreman.hp = phase === 1 ? 660 : 440;
+      foreman.moveState = 'windup';
+      foreman.moveTimer = 0;
+      foreman.attack = attack;
+      foreman.chargeAngle = 0;
+      foreman.zones = zones;
+      updateForeman(foreman, .01);
+    }
+    triggerAttack('fan', 1);
+    const foremanFanShots = game.projectiles.splice(0);
+    triggerAttack('burst', 1);
+    const foremanBurstShots = game.projectiles.splice(0);
+    teleportPlayer(dungeonOrigin, 0);
+    game.health = 100;
+    triggerAttack('slam', 1, [{ x: game.player.x, y: game.player.y, radius: 138 }]);
+    const slamHitHealth = game.health;
+    game.health = 100;
+    triggerAttack('slam', 1, [{ x: game.player.x + 139, y: game.player.y, radius: 138 }]);
+    const slamMissHealth = game.health;
+    game.health = 100;
+    triggerAttack('sweep', 2, [{ x: game.player.x, y: 0, w: 156, h: 700 }]);
+    const sweepHitHealth = game.health;
+    game.health = 100;
+    triggerAttack('sweep', 2, [{ x: game.player.x + 79, y: 0, w: 156, h: 700 }]);
+    const sweepMissHealth = game.health;
+  `);
+  assert.equal(run('foremanFanShots.length'), 7);
+  assert.equal(run('foremanFanShots.every(projectile => projectile.damage === 14 && Math.round(Math.hypot(projectile.vx, projectile.vy)) === 660)'), true);
+  assert.equal(run('foremanBurstShots.length'), 16);
+  assert.equal(run('foremanBurstShots.every(projectile => projectile.damage === 17 && Math.round(Math.hypot(projectile.vx, projectile.vy)) === 485)'), true);
+  assert.equal(run('slamHitHealth'), 75);
+  assert.equal(run('slamMissHealth'), 100);
+  assert.equal(run('sweepHitHealth'), 65);
+  assert.equal(run('sweepMissHealth'), 100);
+});
+
 test('Foreman reinforcements escalate, stay capped, and can summon one rare arena Stalker', () => {
   const { run } = loadGame();
   run(`
@@ -1520,6 +1713,118 @@ test('legacy saves repair missing offers and retain owned equipment without gran
   assert.equal(run('isBlueprintUnlocked("smg")'), true);
   assert.equal(run('game.armorerRep'), 15);
   assert.equal(run('game.questState.active[1].remainingSeconds'), 300);
+  run('game = restoreGame(serializeGame());');
+  assert.equal(run('game.questState.active[1].progress'), 10);
+  assert.equal(run('game.questState.active[1].baseline'), 0);
+  assert.equal(run('game.questState.counters.travel'), 10);
+  assert.equal(run('game.questState.active[1].remainingSeconds'), 300);
+  run("updateQuestProgress('travel', 1);");
+  assert.equal(run('game.questState.active[1].progress'), 11);
+});
+
+test('starting consecutive runs refreshes the weapon bar and biome conditions', () => {
+  const { run } = loadGame();
+  run(`
+    game.unlockedWeapons.shotgun = true;
+    game.weaponSlots[1] = 'shotgun';
+    switchWeapon(2);
+    teleportPlayer(2000, 100);
+    updateBiomeAnnouncement(0);
+    const savedRun = serializeGame();
+    start();
+  `);
+  assert.equal(run('ui.weaponBar.innerHTML.includes(\'class="weapon-slot selected" data-weapon-slot="1"\')'), true);
+  assert.equal(run('ui.effects.innerHTML.includes(game.biomeName + " // CONDITIONS")'), true);
+  run('start(savedRun);');
+  assert.equal(run('game.weapon'), 'shotgun');
+  assert.equal(run('ui.weaponBar.innerHTML.includes(\'class="weapon-slot selected" data-weapon-slot="2"\')'), true);
+  assert.equal(run('ui.effects.innerHTML.includes(game.biomeName + " // CONDITIONS")'), true);
+});
+
+test('quest and blueprint dialog actions require the player to remain at their contact', () => {
+  const { run } = loadGame();
+  run(`
+    const clickDialog = dataset => {
+      const target = document.createElement('button');
+      target.dataset = dataset;
+      target.closest = () => target;
+      target.hasAttribute = () => false;
+      questDialog.listeners.get('click')[0]({ target, preventDefault(){}, stopPropagation(){} });
+    };
+    game.elapsedTime = 135;
+    const npc = getSanctuaryNpcPositionById('quartermaster');
+    teleportPlayer(npc.x, npc.y);
+    toggleStation();
+    const offered = game.questState.available.find(quest => quest.npcId === 'quartermaster');
+    const offeredId = offered.id;
+    game.player.x += 500;
+    clickDialog({ questAccept: offeredId });
+  `);
+  assert.equal(run('game.questState.active.some(quest => quest.id === offeredId)'), false);
+  assert.equal(run('activeQuestCount()'), 0);
+
+  run(`
+    teleportPlayer(...Object.values(getSanctuaryNpcPositionById('quartermaster')));
+    toggleStation();
+    acceptQuest(offeredId);
+    updateQuestProgress('collect', 12);
+    renderQuestDialog('quartermaster');
+    const salvageBefore = game.salvage;
+    game.player.x += 500;
+    clickDialog({ questComplete: offeredId });
+  `);
+  assert.equal(run('game.questState.active.some(quest => quest.id === offeredId)'), true);
+  assert.equal(run('game.salvage'), run('salvageBefore'));
+
+  run(`
+    game.elapsedTime = 135;
+    game.armorerRep = 10;
+    game.banked = 100;
+    teleportPlayer(...Object.values(getSanctuaryNpcPositionById('armorer')));
+    toggleStation();
+    const bankedBefore = game.banked;
+    game.player.x += 500;
+    clickDialog({ buyBlueprint: 'smg' });
+  `);
+  assert.equal(run('game.blueprints.smg'), undefined);
+  assert.equal(run('game.banked'), run('bankedBefore'));
+});
+
+test('hazards and the NPC conversation line are culled against their visible bounds', () => {
+  const { run, drawingCalls } = loadGame();
+  run(`
+    const sourceZone = game.hazardZones[0];
+    game.hazardZones = [{ ...sourceZone, x: 10000, y: 10000 }];
+    const drawShape = drawHazardShape;
+    let shapeCalls = 0;
+    drawHazardShape = (...args) => { shapeCalls++; return drawShape(...args); };
+    drawHazardZones();
+    const offscreenHazards = shapeCalls;
+    game.hazardZones = [{ ...sourceZone, x: 0, y: 0 }];
+    drawHazardZones();
+    game.elapsedTime = 135;
+    game.camera.x = 520;
+    game.camera.y = -305;
+    drawSanctuaryNpcs();
+  `);
+  assert.equal(run('offscreenHazards'), 0);
+  assert.equal(run('shapeCalls'), 1);
+  assert.equal(drawingCalls.some(call => call[0] === 'fillText' && call[2] === 520 && call[3] === -105), true);
+});
+
+test('ordinary landscape touch frames avoid hidden map work and duplicate HUD writes', () => {
+  const { run } = loadGame();
+  run(`
+    const counts = { events: 0, ammo: 0, maps: 0 };
+    renderWorldEventHud = () => { counts.events++; };
+    updateAmmoUI = () => { counts.ammo++; };
+    drawMap = () => { counts.maps++; };
+    applyDeviceMode('mobile');
+    for (let frame = 1; frame <= 60; frame++) loop(1000 + frame * 16);
+  `);
+  assert.equal(run('counts.events'), 60);
+  assert.equal(run('counts.ammo'), 60);
+  assert.equal(run('counts.maps'), 0);
 });
 
 test('loading regenerates the same seeded biome conditions', () => {
@@ -1842,6 +2147,7 @@ test('NPC drawing, prompts, and interactions use the same positions and pause wi
     game.elapsedTime = 135;
     const positions = getSanctuaryNpcPositions();
     game.player.x = positions[0].x; game.player.y = positions[0].y;
+    game.camera.x = game.player.x; game.camera.y = game.player.y;
     drawSanctuaryNpcs();
   `);
   assert.equal(run('getNearbyQuestSource()'), 'quartermaster');
@@ -1850,6 +2156,59 @@ test('NPC drawing, prompts, and interactions use the same positions and pause wi
     && call[2] === position.x && call[3] === position.y + 44));
   run('game.paused = true; loop(900000);');
   assert.equal(run('JSON.stringify(getSanctuaryNpcPositions()) === JSON.stringify(positions)'), true);
+});
+
+test('off-screen sanctuary NPCs are not drawn', () => {
+  const { run, drawingCalls } = loadGame();
+  run('game.camera.x = 12000; game.camera.y = 12000; drawSanctuaryNpcs();');
+  assert.equal(drawingCalls.some(call => call[0] === 'fillText' && /QUARTERMASTER|WEAPONSMITH|ARMORER/.test(call[1])), false);
+});
+
+test('inventory markup is only written when its displayed values change', () => {
+  const { run } = loadGame();
+  assert.equal(JSON.stringify(run(`
+    let writes = 0;
+    let markup = ui.inventory.innerHTML;
+    Object.defineProperty(ui.inventory, 'innerHTML', {
+      get() { return markup; },
+      set(value) { writes++; markup = value; }
+    });
+    lastInventoryMarkup = null;
+    updateInventoryUI();
+    const firstWrite = writes;
+    updateInventoryUI();
+    const unchangedWrites = writes;
+    game.inventory.wood++;
+    updateInventoryUI();
+    const inventoryChangeWrites = writes;
+    game.armor = 'scoutArmor';
+    updateInventoryUI();
+    [firstWrite, unchangedWrites, inventoryChangeWrites, writes];
+  `)), JSON.stringify([1, 1, 2, 3]));
+});
+
+test('enemy effects render once in the world draw pass', () => {
+  const { run, drawingCalls } = loadGame();
+  run(`
+    game.camera.x = 1234; game.camera.y = 2789;
+    game.player.x = game.camera.x; game.player.y = game.camera.y;
+    game.toxicBossZones.push({ x: 1234, y: 2789, radius: 37, life: 1, maxLife: 1 });
+    drawGameWorld();
+  `);
+  assert.equal(drawingCalls.filter(call => call[0] === 'arc'
+    && call[1] === 1234 && call[2] === 2789 && call[3] === 37).length, 1);
+});
+
+test('world grid drawing is limited to the viewport and map boundary', () => {
+  const { run, drawingCalls } = loadGame();
+  drawingCalls.length = 0;
+  run('game.camera.x = 0; game.camera.y = 0; draw();');
+  const normalViewMoves = drawingCalls.filter(call => call[0] === 'moveTo').length;
+  assert.ok(normalViewMoves < 80, `expected fewer than 80 normal-view moveTo calls, got ${normalViewMoves}`);
+  drawingCalls.length = 0;
+  run('game.managerMode = true; draw();');
+  const managerViewMoves = drawingCalls.filter(call => call[0] === 'moveTo').length;
+  assert.ok(managerViewMoves < 300, `expected fewer than 300 Manager-view moveTo calls, got ${managerViewMoves}`);
 });
 
 test('NPC placement data owns each sanctuary patrol and home position', () => {
@@ -1979,9 +2338,9 @@ test('quest save normalization rejects bad counters and removes malformed quest 
 
 test('NPC definitions separate identity, quest, campaign and service capabilities', () => {
   const { run } = loadGame();
-  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.questTemplateIds && npc.campaignMissionIds && Object.hasOwn(npc, "serviceProjectId"))'), true);
-  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.questTemplateIds.every(id => questTemplates.some(template => template.id === id)))'), true);
-  assert.equal(run('sanctuaryNpcDefinitions.every(npc => npc.campaignMissionIds.every(id => campaignMissions.some(mission => mission.id === id)))'), true);
+  assert.equal(run('sanctuaryNpcDefinitions.every(npc => Object.hasOwn(npc, "serviceProjectId"))'), true);
+  assert.equal(run('questTemplates.every(template => sanctuaryNpcDefinitions.some(npc => npc.id === template.npcId))'), true);
+  assert.equal(run('campaignMissions.every(mission => sanctuaryNpcDefinitions.some(npc => npc.id === mission.npcId))'), true);
   assert.equal(run('questNpcById("quartermaster").name'), 'QUARTERMASTER');
   assert.equal(run('questNpcById("unknown-npc")'), null);
   assert.equal(run('getSanctuaryNpcIndex("mechanic")'), 4);
@@ -2870,6 +3229,15 @@ test('swept player shots hit the nearest enemy before expiry; piercing hits both
   run('game.bullets = [{ ...shot, pierce: true, hitEnemies: new Set() }]; update(.04);');
   assert.equal(run('near.hp'), 6);
   assert.equal(run('far.hp'), 8);
+  run(`
+    const boundaryNear = { ...near, x: 258, y: 200, hp: 10 };
+    const boundaryFar = { ...far, x: 300, y: 200, hp: 10 };
+    game.enemies = [boundaryFar, boundaryNear];
+    game.bullets = [{ ...shot, x: 245, y: 200, vx: 2000, life: .04 }];
+    update(.04);
+  `);
+  assert.equal(run('boundaryNear.hp'), 8);
+  assert.equal(run('boundaryFar.hp'), 10);
 });
 
 test('swept enemy and turret shots hit between endpoints, with no turret kill credit', () => {

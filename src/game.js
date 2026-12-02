@@ -28,9 +28,12 @@ window.addEventListener('unhandledrejection', event => { const reason = event.re
 clearConsoleButton?.addEventListener('click', () => { debugConsoleOutput.innerHTML = ''; gameLog('INFO', 'Diagnostic console cleared'); });
 gameLog('INFO', 'Diagnostic console online');
 const keys = {}; const pointer = { x: 0, y: 0, down: false }; let animation; let lastTime = 0; let adminMode = false; let adminInvincible = false;
+const frameBenchmark = new window.FTHPerformanceBenchmark();
+const spatialGrid = new window.FTHSpatialGrid({ cellSize: 256, entityPadding: 32 });
 let deviceMode = 'pc';
 let mobilePortrait = false;
-const touchInput = { joystickPointer: null, aimPointer: null, dx: 0, dy: 0, aimX: 0, aimY: 0 };
+let touchInput;
+let touchControls;
 let managerDrag = null;
 let mapOpen = false;
 const saveSlotCount = 5;
@@ -53,6 +56,19 @@ const joystickElement = document.querySelector('#joystick');
 const joystickThumb = joystickElement?.querySelector('span');
 const aimJoystickElement = document.querySelector('#aim-joystick');
 const aimJoystickThumb = aimJoystickElement?.querySelector('span');
+touchControls = new window.FTHTouchControls({
+  window,
+  joystick: joystickElement,
+  aimJoystick: aimJoystickElement,
+  actions: document.querySelector('.touch-actions'),
+  isEnabled: () => deviceMode === 'mobile' && !game.paused && !mapOpen && game.active,
+  onAction: action => action === 'pause' ? togglePause() : handleControlPress(action),
+  onAimRelease: () => {
+    pointer.down = false;
+    if (!isFiring()) game.radBeamActive = false;
+  }
+});
+touchInput = touchControls.state;
 const howToPlay = document.querySelector('#how-to-play');
 const changeLog = document.querySelector('#change-log');
 const questHud = document.querySelector('#quest-hud');
@@ -105,10 +121,10 @@ let adminUnlockIndex = 0;
 const clipSize = 12;
 const startingAmmoReserve = 15;
 const stationInteractionRadius = 95;
-const frostfallAuraRadius = 80;
-const radioactiveAuraRadius = 150;
-const radioactiveAuraDamagePerSecond = 18;
-const radioactiveBombRadius = 240;
+const frostfallAuraRadius = window.FTHEnemyCatalog.frostfallAuraRadius;
+const radioactiveAuraRadius = window.FTHEnemyCatalog.radioactiveAuraRadius;
+const radioactiveAuraDamagePerSecond = window.FTHEnemyCatalog.radioactiveAuraDamagePerSecond;
+const radioactiveBombRadius = window.FTHEnemyCatalog.radioactiveBombRadius;
 const sanctuaryBuildStations = {
   designer: { x: -70, y: -1000 },
   manager: { x: 70, y: -1000 }
@@ -116,86 +132,22 @@ const sanctuaryBuildStations = {
 const placedStationRadius = 24;
 const managerInventoryWidth = 280;
 const sanctuaryNpcDefinitions = [
-  { id: 'quartermaster', name: 'QUARTERMASTER', role: 'SUPPLIES', color: '#ffb35c', home: { x: -520, y: -320 }, patrol: [{ x: -650, y: -420 }, { x: -180, y: -760 }], questTemplateIds: ['supply-run'], campaignMissionIds: ['provisions'], serviceProjectId: 'depot', lines: ['The vault is hungry. Bring back materials before the Horde strips the frontier.', 'Every expedition should pay for the next one.'] },
-  { id: 'weaponsmith', name: 'WEAPONSMITH', role: 'ARSENAL', color: '#ff865c', home: { x: -260, y: -520 }, patrol: [{ x: -180, y: -760 }, { x: 420, y: -620 }], questTemplateIds: ['tested-steel'], campaignMissionIds: [], serviceProjectId: null, lines: ['A weapon is only as good as the hands that keep it fed.', 'Bring me proof that your new hardware works.'] },
-  { id: 'armorer', name: 'ARMORER', role: 'DEFENSE', color: '#9fd8e3', home: { x: 120, y: -540 }, patrol: [{ x: 420, y: -620 }, { x: 760, y: -80 }], questTemplateIds: ['hold-the-line'], campaignMissionIds: [], serviceProjectId: null, lines: ['The frontier hits harder every sector. Steel is cheaper than a funeral.', 'Come back breathing and I can make the next run safer.'] },
-  { id: 'scout', name: 'SCOUT', role: 'EXPLORATION', color: '#8fc47e', home: { x: 470, y: -330 }, patrol: [{ x: 760, y: -80 }, { x: -650, y: -420 }], questTemplateIds: ['unknown-country'], campaignMissionIds: ['survey', 'triangulation', 'expedition'], serviceProjectId: 'scout', lines: ['The map ends where your courage does.', 'Mark the safe paths before the fog takes them.'] },
-  { id: 'mechanic', name: 'MECHANIC', role: 'INFRASTRUCTURE', color: '#c88968', home: { x: 520, y: 80 }, patrol: [{ x: -650, y: -420 }, { x: -180, y: -760 }], questTemplateIds: ['working-order'], campaignMissionIds: ['field-kit', 'repeater'], serviceProjectId: 'workshop', lines: ['A dead beacon is just a very expensive landmark.', 'Keep the stations alive and the sanctuary can reach farther.'] },
-  { id: 'medic', name: 'MEDIC', role: 'VITALS', color: '#ff8d7f', home: { x: 270, y: 430 }, patrol: [{ x: -180, y: -760 }, { x: 420, y: -620 }], questTemplateIds: ['first-response'], campaignMissionIds: [], serviceProjectId: 'medical', lines: ['No glory is worth bleeding out alone.', 'Bring me survivors, not stories about how close you came.'] },
-  { id: 'archivist', name: 'ARCHIVIST', role: 'KNOWLEDGE', color: '#d58ee0', home: { x: -180, y: 470 }, patrol: [{ x: 420, y: -620 }, { x: 760, y: -80 }], questTemplateIds: ['lost-records'], campaignMissionIds: ['field-archive', 'record'], serviceProjectId: 'archive', lines: ['Every relic is a sentence from the world before.', 'The Horde changes. We must record how.'] },
-  { id: 'beaconEngineer', name: 'BEACON ENGINEER', role: 'BEACONS', color: '#8fe0ad', home: { x: -500, y: 120 }, patrol: [{ x: 760, y: -80 }, { x: -650, y: -420 }], questTemplateIds: ['light-the-way'], campaignMissionIds: ['first-light', 'beacon-siege', 'uplink', 'continuity'], serviceProjectId: null, lines: ['The beacons are our lifeline beyond the sanctuary.', 'Repair one and the frontier becomes a little less final.'] }
+  { id: 'quartermaster', name: 'QUARTERMASTER', role: 'SUPPLIES', color: '#ffb35c', home: { x: -520, y: -320 }, patrol: [{ x: -650, y: -420 }, { x: -180, y: -760 }], serviceProjectId: 'depot', lines: ['The vault is hungry. Bring back materials before the Horde strips the frontier.', 'Every expedition should pay for the next one.'] },
+  { id: 'weaponsmith', name: 'WEAPONSMITH', role: 'ARSENAL', color: '#ff865c', home: { x: -260, y: -520 }, patrol: [{ x: -180, y: -760 }, { x: 420, y: -620 }], serviceProjectId: null, lines: ['A weapon is only as good as the hands that keep it fed.', 'Bring me proof that your new hardware works.'] },
+  { id: 'armorer', name: 'ARMORER', role: 'DEFENSE', color: '#9fd8e3', home: { x: 120, y: -540 }, patrol: [{ x: 420, y: -620 }, { x: 760, y: -80 }], serviceProjectId: null, lines: ['The frontier hits harder every sector. Steel is cheaper than a funeral.', 'Come back breathing and I can make the next run safer.'] },
+  { id: 'scout', name: 'SCOUT', role: 'EXPLORATION', color: '#8fc47e', home: { x: 470, y: -330 }, patrol: [{ x: 760, y: -80 }, { x: -650, y: -420 }], serviceProjectId: 'scout', lines: ['The map ends where your courage does.', 'Mark the safe paths before the fog takes them.'] },
+  { id: 'mechanic', name: 'MECHANIC', role: 'INFRASTRUCTURE', color: '#c88968', home: { x: 520, y: 80 }, patrol: [{ x: -650, y: -420 }, { x: -180, y: -760 }], serviceProjectId: 'workshop', lines: ['A dead beacon is just a very expensive landmark.', 'Keep the stations alive and the sanctuary can reach farther.'] },
+  { id: 'medic', name: 'MEDIC', role: 'VITALS', color: '#ff8d7f', home: { x: 270, y: 430 }, patrol: [{ x: -180, y: -760 }, { x: 420, y: -620 }], serviceProjectId: 'medical', lines: ['No glory is worth bleeding out alone.', 'Bring me survivors, not stories about how close you came.'] },
+  { id: 'archivist', name: 'ARCHIVIST', role: 'KNOWLEDGE', color: '#d58ee0', home: { x: -180, y: 470 }, patrol: [{ x: 420, y: -620 }, { x: 760, y: -80 }], serviceProjectId: 'archive', lines: ['Every relic is a sentence from the world before.', 'The Horde changes. We must record how.'] },
+  { id: 'beaconEngineer', name: 'BEACON ENGINEER', role: 'BEACONS', color: '#8fe0ad', home: { x: -500, y: 120 }, patrol: [{ x: 760, y: -80 }, { x: -650, y: -420 }], serviceProjectId: null, lines: ['The beacons are our lifeline beyond the sanctuary.', 'Repair one and the frontier becomes a little less final.'] }
 ];
-const questTemplates = [
-  { id: 'supply-run', npcId: 'quartermaster', title: 'SUPPLY RUN', description: 'Collect frontier materials for the sanctuary vault.', type: 'collect', target: 'any', amount: 12, reward: { salvage: 18, resources: { fuel: 4 } } },
-  { id: 'tested-steel', npcId: 'weaponsmith', title: 'TESTED STEEL', description: 'Defeat enemies to test the latest arsenal.', type: 'kill', target: 'any', amount: 12, reward: { salvage: 30, ammo: { pistolAmmo: 12 } } },
-  { id: 'hold-the-line', npcId: 'armorer', title: 'HOLD THE LINE', description: 'Survive outside the sanctuary long enough to validate new armor.', type: 'survive', target: 'seconds', amount: 90, armorerRepReward: 25, reward: { salvage: 35, resources: { steel: 4 } } },
-  { id: 'unknown-country', npcId: 'scout', title: 'UNKNOWN COUNTRY', description: 'Discover three new biome sectors.', type: 'explore', target: 'sectors', amount: 3, reward: { salvage: 25, relics: 1 } },
-  { id: 'working-order', npcId: 'mechanic', prerequisite: 'supply-run', title: 'WORKING ORDER', description: 'Complete a construction or beacon repair project.', type: 'repair', target: 'any', amount: 1, reward: { salvage: 40, resources: { steel: 8 } } },
-  { id: 'first-response', npcId: 'medic', title: 'FIRST RESPONSE', description: 'Use a medkit during an expedition.', type: 'heal', target: 'medkits', amount: 1, reward: { salvage: 20, medkits: 1 } },
-  { id: 'lost-records', npcId: 'archivist', prerequisite: 'unknown-country', title: 'LOST RECORDS', description: 'Recover relics from the frontier.', type: 'relic', target: 'relics', amount: 2, reward: { salvage: 28, atlasCrystals: 1 } },
-  { id: 'light-the-way', npcId: 'beaconEngineer', prerequisite: 'working-order', title: 'LIGHT THE WAY', description: 'Reach a beacon station and repair it.', type: 'repairBeacon', target: 'beacon', amount: 1, reward: { salvage: 50, atlasCrystals: 2 } }
-];
-const campaignChapters = ['A Light in the Dark', 'The Broken Chorus', 'Beyond the Beacons', 'The Last Signal'];
-const campaignMissions = [
-  { id: 'provisions', chapter: 0, npcId: 'quartermaster', title: 'Packing for the Frontier', type: 'count', counter: 'collected', amount: 12, legacy: 'supply-run',
-    brief: 'The old beacon network has gone quiet. Bring in enough frontier materials to put a survey team in the field.',
-    objective: 'Collect 12 frontier materials.', debrief: 'That buys us a survey. The Scout has a route ready.', reward: { salvage: 18, resources: { fuel: 4 } } },
-  { id: 'survey', chapter: 0, npcId: 'scout', title: 'A Route Through the Fog', type: 'survey', legacy: 'unknown-country',
-    brief: 'Before we cross the outer ring, mark three biome regions. If you have already charted them, your map will do.',
-    objective: 'Chart three biome regions.', debrief: 'Your map matches an old survey. An archive cache is still out there.', reward: { salvage: 20 } },
-  { id: 'field-archive', chapter: 0, npcId: 'archivist', title: 'The Field Archive', type: 'sites', legacy: 'lost-records',
-    sites: [{ x: 2350, y: 1450, label: 'Buried field archive' }],
-    brief: 'Bring me the maintenance log from the buried field archive. That is where they kept the beacon diagrams.',
-    objective: 'Recover the maintenance log at the marked archive.', debrief: 'This log calls the beacons a listening array. The Mechanic can use these diagrams to make a field kit.', reward: { salvage: 22, relics: 1 } },
-  { id: 'field-kit', chapter: 1, npcId: 'mechanic', title: 'A Kit for the Outer Ring', type: 'count', counter: 'repairs', amount: 1, legacy: 'working-order',
-    brief: 'Show me you can put a workshop together before I send you to the outer ring. Craft or place a station, or finish a beacon repair.',
-    objective: 'Complete one construction or beacon repair project.', debrief: 'The Engineer has a restoration kit ready. It will cover one beacon, not the whole ring.', reward: { salvage: 25, resources: { steel: 8 } } },
-  { id: 'first-light', chapter: 1, npcId: 'beaconEngineer', title: 'First Light', type: 'beacon', legacy: 'light-the-way',
-    brief: 'Take this kit to the marked beacon. It covers the full repair. If you already have a working beacon, we can use that one.',
-    objective: 'Use the kit at the marked beacon or report an already repaired beacon.', debrief: 'The beacon is answering. That voice is not a rescue call. It is the same sentence, repeated every eleven seconds.', reward: { salvage: 40, atlasCrystals: 2 } },
-  { id: 'triangulation', chapter: 1, npcId: 'scout', title: 'The Broken Chorus', type: 'sites',
-    sites: [{ x: 3500, y: 2750, label: 'Survey mast Alpha', scan: 4 }, { x: 3900, y: 5100, label: 'Survey mast Bravo', scan: 5 }, { x: 6900, y: 4250, label: 'Survey mast Charlie', scan: 6 }],
-    brief: 'Your restored beacon picked up a voice repeating the same sentence. Read the old survey masts in order and I can find its bearing.',
-    objective: 'Tune three survey masts. Stay close until each scan locks.', debrief: 'All three bearings point past the outer ring. Every time we tune a mast, the Horde turns toward it.', reward: { salvage: 55, ammo: { pistolAmmo: 4 } } },
-  { id: 'beacon-siege', chapter: 2, npcId: 'beaconEngineer', title: 'Hold the Frequency', type: 'defense', waves: [3, 5, 6],
-    brief: 'The beacon can hold a clean channel if we keep it transmitting. Stay in range and clear the three waves drawn to the test.',
-    objective: 'Start the beacon test and clear three waves without leaving its perimeter.', debrief: 'The test held. We pulled a location from the signal, but the repeater that could reach it is missing.', reward: { salvage: 65, medkits: 2 } },
-  { id: 'repeater', chapter: 2, npcId: 'mechanic', title: 'The Missing Repeater', type: 'sites',
-    sites: [{ x: 9450, y: 3850, label: 'Wrecked maintenance convoy' }],
-    brief: 'The convoy carrying the spare repeater never made it home. Its last position is on your map.',
-    objective: 'Recover the repeater core from the convoy wreck.', debrief: 'It still has power. The factory tags say this was built to send instructions, not just listen.', reward: { salvage: 42, resources: { crystal: 8 } } },
-  { id: 'uplink', chapter: 2, npcId: 'beaconEngineer', title: 'Build the Uplink', type: 'sites', beaconSite: { label: 'Beacon repeater socket', scan: 6 },
-    brief: 'Seat the core at the beacon and let it handshake. Once the uplink is stable, we can follow it to the source.',
-    objective: 'Install and calibrate the repeater at your beacon.', debrief: 'The signal leads to a facility called the Continuity Relay. Its access channel just opened.', reward: { salvage: 50, atlasCrystals: 1 } },
-  { id: 'expedition', chapter: 3, npcId: 'scout', title: 'The Outer Expedition', type: 'sites',
-    sites: [{ x: 10050, y: 8050, label: 'Expedition waystation' }, { x: 11250, y: 8800, label: 'Continuity access terminal', scan: 6 }],
-    brief: 'Follow the uplink past the outer ring. Check the waystation first; it has the terminal access code.',
-    objective: 'Find the access code and download the relay credentials.', debrief: 'The credentials are good. The Engineer can use them to cut the facility off from the ring.', reward: { salvage: 55, medkits: 2 } },
-  { id: 'continuity', chapter: 3, npcId: 'beaconEngineer', title: 'Cut the Loop', type: 'defense', waves: [4, 6, 8],
-    sites: [{ x: 11650, y: 9450, label: 'The Continuity Relay' }],
-    brief: 'Use the terminal to start the shutdown. The relay will call everything it can while we replace its control signal.',
-    objective: 'Start the shutdown and clear three waves at the Continuity Relay.', debrief: 'The loop is broken. The beacons are back under Sanctuary control. Take the recovered recording to the Archivist.', reward: { salvage: 100, atlasCrystals: 3 } },
-  { id: 'record', chapter: 3, npcId: 'archivist', title: 'What the Signal Woke', type: 'talk',
-    brief: 'The recording is intact. We finally know what the old world was trying to preserve.',
-    objective: 'Hear the recovered recording and close out the expedition.',
-    debrief: 'The Continuity project made the first Horde as a self-repairing workforce. When its operators stopped answering, the relay kept broadcasting the last order: rebuild, even if it meant turning the living into raw material. We stopped that order. The Horde is still out there, but now it has no one directing it.',
-    reward: { banked: 150, atlasCrystals: 5 } }
-];
-const campaignDefenseRadius = 290;
-const campaignFinaleId = 'continuity';
-const worldEventTypes = {
-  distress: { name: 'DISTRESS SIGNAL', minSector: 1, defense: 90, record: 'Defend a stranded survivor while their transmitter calls for extraction.' },
-  wreck: { name: 'SUPPLY WRECK', minSector: 1, defense: 0, record: 'Three cargo locks draw separate ambushes. Clear each before opening the next.' },
-  horde: { name: 'ROAMING HORDE', minSector: 1, defense: 0, record: 'Intercept a moving horde trail, then defeat its elite leader and escort.' },
-  convoy: { name: 'DISABLED CONVOY', minSector: 1, defense: 60, record: 'Restore two components using parts on site, then defend the extraction.' },
-  breach: { name: 'VOID BREACH', minSector: 3, defense: 0, record: 'Destroy three anchors and their defenders, then defeat the breach guardian.' }
-};
-const worldEventRadius = 900;
-const bountyTemplates = [
-  { id: 'bounty-horde', title: 'HORDE CLEARANCE', description: 'Defeat hostile entities in the current frontier.', type: 'kill', target: 'any', amount: 18, reward: { salvage: 28 } },
-  { id: 'bounty-salvage', title: 'SALVAGE RECOVERY', description: 'Return with collected materials.', type: 'collect', target: 'any', amount: 16, reward: { salvage: 24 } },
-  { id: 'bounty-expedition', title: 'DEEP EXPEDITION', description: 'Travel beyond the sanctuary perimeter.', type: 'travel', target: 'distance', amount: 3500, timeLimit: 300, reward: { salvage: 38, relics: 1 } }
-];
+const sanctuaryNpcSchedule = new window.FTHNpcSchedule({
+  definitions: sanctuaryNpcDefinitions,
+  regionRadius: window.FTHBiomes.beaconRegionRadius
+});
+const questTemplates = window.FTHQuestModel.questTemplates;
+const { campaignChapters, campaignMissions, campaignDefenseRadius, campaignFinaleId } = window.FTHCampaign;
+const bountyTemplates = window.FTHQuestModel.bountyTemplates;
 const beaconStationRadius = 200;
 const beaconStationRingRadius = 10500;
 const beaconTurretWeapons = {
@@ -212,9 +164,30 @@ const beaconModuleDefinitions = {
 };
 const beaconModuleInteractionRadius = 45;
 const beaconModuleBenchOffset = 55;
-const beaconRegionRadius = 1200;
+const { beaconRegionRadius, mapRadius, biomeBoundaries, sectorRegions, biomeHazards } = window.FTHBiomes;
+
 const sanctuaryTurretCount = 16;
-const mapRadius = 18000;
+
+const {
+  dungeonRooms, dungeonOrigin, relayOrder, dungeonWorldFields, createDungeon,
+  switchRoom: transitionDungeonRoom, leaveDungeon: restoreDungeonWorld,
+  controls: getDungeonControls, isDoorLocked: isDungeonDoorLocked, advanceRelay,
+  markRoomCleared, restoreCheckpoint
+} = window.FTHDungeonState;
+const {
+  foremanPhases, foremanArenaLimit, createForemanState,
+  advancePhase: advanceForemanPhase, advanceHorde: advanceForemanHordeState,
+  beginAttack: beginForemanAttack, advanceMove: advanceForemanMove,
+  attackEffects: getForemanAttackEffects,
+  completeForeman: completeForemanState,
+  rollReinforcement: rollForemanReinforcement
+} = window.FTHForemanState;
+const {
+  worldEventTypes, worldEventRadius, freshWorldEvents: createWorldEventState,
+  activeWorldEvent: getActiveWorldEvent, validateWorldEvents: validateEventState,
+  eventEnemies, removeEvent, finishEvent, eventReward, eventControl,
+  interact: interactEventState, advance: advanceEventState
+} = window.FTHWorldEvents;
 const voidPortalDistance = mapRadius + 10000 * 10;
 const voidPortalAngle = -Math.PI / 10;
 const voidPortal = { x: Math.cos(voidPortalAngle) * voidPortalDistance, y: Math.sin(voidPortalAngle) * voidPortalDistance };
@@ -226,24 +199,7 @@ const stalkerPhases = [
   { speed: 325, windup: .75, recovery: 1.15, approach: .65, combo: 2, attacks: ['lunge', 'marks', 'lunge', 'burst', 'cross', 'fan', 'shockwave'] },
   { speed: 360, windup: .65, recovery: .9, approach: .4, combo: 3, attacks: ['lunge', 'burst', 'marks', 'cross', 'fan', 'shockwave', 'lunge', 'cross'] }
 ];
-const dungeonRooms = {
-  entry: { name: 'Pressure Lock', w: 780, h: 480, doors: [['exit', -340, 0, 'Return to the Void'], ['works', 340, 0, 'Enter the Foundry']] },
-  works: { name: 'Foundry Floor', w: 980, h: 660, enemies: [0, 0, 1, 1, 2], doors: [['entry', -440, 0, 'Pressure Lock'], ['stores', 0, -280, 'Spare Parts Vault'], ['relay', 440, 0, 'Relay Gallery']] },
-  stores: { name: 'Spare Parts Vault', w: 700, h: 510, enemies: [1, 1, 2], loot: 'supplies', doors: [['works', -300, 0, 'Foundry Floor']] },
-  relay: { name: 'Relay Gallery', w: 900, h: 610, doors: [['works', -400, 0, 'Foundry Floor'], ['ward', 400, 0, 'Containment Ward']] },
-  ward: { name: 'Containment Ward', w: 1080, h: 700, enemies: [0, 1, 1, 2, 2, 3], doors: [['relay', -490, 0, 'Relay Gallery'], ['records', 0, -300, 'Records Annex'], ['staging', 490, 0, 'Safe Staging Room']] },
-  records: { name: 'Records Annex', w: 680, h: 490, enemies: [0, 1, 2], loot: 'records', doors: [['ward', -290, 0, 'Containment Ward']] },
-  staging: { name: 'Safe Staging Room', w: 720, h: 480, doors: [['ward', -310, 0, 'Containment Ward'], ['arena', 310, 0, 'Commit to the Foreman fight']] },
-  arena: { name: 'Continuity Crucible', w: 1450, h: 950, doors: [['exit', -650, 0, 'Return to the Void'], ['staging', 650, 0, 'Safe Staging Room']] }
-};
-const dungeonOrigin = 60000;
-const relayOrder = ['BLUE', 'AMBER', 'WHITE'];
-const dungeonWorldFields = [
-  'enemies', 'bullets', 'beams', 'projectiles', 'explosions', 'portals', 'enemyTrails', 'toxicBossZones',
-  'radioactiveBombZones', 'abyssalBossWaves', 'darkBossDashCircles', 'sparks', 'gems', 'drops', 'nodes',
-  'hazardZones', 'brambleZones', 'lightningStrikes'
-];
-const biomeBoundaries = [3000, 6000, 9500, 13000, 16000];
+
 const tacticalMapZoomLevels = [.4, .6, .8, 1, 1.25, 1.5, 2];
 let tacticalMapZoomIndex = 3;
 function updateDeepVoid(dt) {
@@ -378,57 +334,7 @@ function setMapOpen(open) {
   game.radBeamActive = false;
   resizeMapCanvas();
 }
-const sectorRegions = [
-  [{ name: 'TOXIC MARSH', color: '#65b49a', dark: '#172d2d' }, { name: 'SCORCHED WASTES', color: '#ff865c', dark: '#3b211d' }, { name: 'FROZEN PEAKS', color: '#9fd8e3', dark: '#1b2a3c' }, { name: 'ASHEN LOWLANDS', color: '#c88968', dark: '#322522' }],
-  [{ name: 'THUNDER PLAINS', color: '#f2c96d', dark: '#302b1f' }, { name: 'IRONWOOD', color: '#8fc47e', dark: '#1d3026' }, { name: 'GLASS DESERT', color: '#ad7b07', dark: '#382203' }, { name: 'FROSTFALL TRENCH', color: '#82c5d7', dark: '#1b2e3b' }],
-  [{ name: 'BONE ORCHARD', color: '#d7b07a', dark: '#352b25' }, { name: 'EMBER SEA', color: '#ff725e', dark: '#3b201d' }, { name: 'BLACKROOT WILDS', color: '#8fcf9d', dark: '#1c3026' }, { name: 'GRAVITY FIELDS', color: '#b69be8', dark: '#29233b' }],
-  [{ name: 'STORM CITADEL', color: '#8db7ee', dark: '#202d45' }, { name: 'CRIMSON CHASM', color: '#ef6672', dark: '#3b2029' }, { name: 'NULL ICE', color: '#a9e3e6', dark: '#1c3338' }, { name: 'WRAITH MOOR', color: '#a88fd0', dark: '#292238' }],
-  [{ name: 'SUNLESS VALE', color: '#bd9f7a', dark: '#30271f' }, { name: 'STARFIRE RIDGE', color: '#ff9b62', dark: '#3c251d' }, { name: 'DYING NEBULA', color: '#d58ee0', dark: '#34213b' }, { name: 'ABYSSAL SHELF', color: '#709ed0', dark: '#1d2c45' }],
-  [{ name: 'VOID RIFT', color: '#ca8bea', dark: '#281b39' }, { name: 'RADIOACTIVE FLATLANDS', color: '#e34c4c', dark: '#351313' }, { name: 'DEAD STAR', color: '#ffb067', dark: '#3b281e' }, { name: 'INFINITE DARK', color: '#809eea', dark: '#202744' }]
-];
-const biomes = sectorRegions[0];
-const resourceTypes = [
-  { key: 'wood', name: 'WOOD', color: '#c88968', weight: 12 },
-  { key: 'rawIron', name: 'RAW IRON', color: '#8b8584', weight: 12 },
-  { key: 'iron', name: 'IRON', color: '#d7d0c8', weight: 10 },
-  { key: 'steel', name: 'STEEL', color: '#9fd8e3', weight: 0 }, 
-  { key: 'stone', name: 'STONE', color: '#b9b0a8', weight: 10 },
-  { key: 'fiber', name: 'FIBER', color: '#8fc47e', weight: 12 },
-  { key: 'crystal', name: 'CRYSTAL', color: '#d58ee0', weight: 7 },
-  { key: 'fuel', name: 'FUEL', color: '#ff865c', weight: 9 }
-];
-const weaponCatalog = {
-  // Tier 0 (Starter)
-  sidearm: { name: 'SIDEARM', ammo: 'pistolAmmo', magazine: 12, cooldown: 200, damage: 0.30, speed: 650, life: .7, pellets: 1, spread: .05, kind: 'gun' },
-
-  // Tier 1 (Early Game)
-  duelSidearm: { name: 'DUEL SIDEARM', ammo: 'pistolAmmo', magazine: 24, cooldown: 110, damage: 0.22, speed: 680, life: .7, pellets: 1, spread: .18, kind: 'gun', dualWield: true },
-  smg: { name: 'SMG', ammo: 'smgAmmo', magazine: 32, cooldown: 55, damage: 0.16, speed: 700, life: .7, pellets: 1, spread: .12, kind: 'gun' },
-  machete: { name: 'MACHETE', ammo: null, cooldown: 450, damage: 1.20, range: 85, meleeDuration: .28, meleeSweep: 1.9, meleeStyle: 'machete', kind: 'melee' },
-  spear: { name: 'SPEAR', ammo: null, cooldown: 600, damage: 1.80, range: 145, meleeDuration: .32, meleeStyle: 'spear', kind: 'melee' },
-
-  // Tier 2 (Mid Game)
-  minigun: { name: 'MINIGUN', ammo: 'minigunAmmo', magazine: 100, cooldown: 50, damage: 0.1, speed: 750, life: .8, pellets: 1, spread: .38, kind: 'gun' },
-  shotgun: { name: 'SHOTGUN', ammo: 'shells', magazine: 6, cooldown: 480, damage: 0.30, speed: 580, life: .45, pellets: 8, spread: .34, falloff: true, kind: 'gun' },
-  burstRifle: { name: 'BURST RIFLE', ammo: 'rifleAmmo', magazine: 24, cooldown: 220, damage: 0.325, speed: 780, life: .8, pellets: 3, spread: .06, kind: 'gun' },
-  flamethrower: { name: 'FLAMETHROWER', ammo: 'fuelCells', magazine: 160, cooldown: 40, damage: 0.02, speed: 450, life: 3.0, pellets: 3, spread: .3, bulletRadius: 6, deceleration: [25, 100], decelerationInterval: .125, vibrationAmplitude: 1.5, vibrationFrequency: 80, burnDuration: 2, burnDamage: .4, burnInterval: .2, kind: 'gun', pierce: true },
-  sniper: { name: 'SNIPER', ammo: 'marksmanAmmo', magazine: 5, cooldown: 750, damage: 3.60, speed: 1200, life: 1, pellets: 1, spread: 0, kind: 'gun' },
-  warHammer: { name: 'WAR HAMMER', ammo: null, cooldown: 850, damage: 4.20, range: 112, meleeDuration: .48, meleeSweep: 2.1, meleeStyle: 'warHammer', kind: 'melee' },
-
-  // Tier 3 (Late Mid Game)
-  laser: { name: 'LASER', ammo: 'cells', magazine: 20, cooldown: 100, damage: 0.65, speed: 1100, life: .55, pellets: 1, spread: 0.2, beam: true, kind: 'gun' },
-  grenadeLauncher: { name: 'GRENADE LAUNCHER', ammo: 'grenades', magazine: 6, cooldown: 800, damage: 3.5, speed: 380, life: 1.4, pellets: 1, spread: 0, blast: 80, kind: 'gun'},
-  pulseCarbine: { name: 'PULSE CARBINE', ammo: 'pulseCells', magazine: 55, cooldown: 70, damage: 1.20, speed: 380, life: 1.7, pellets: 1, spread: .22, pulseBlastRadius: 50, pulseKnockback: 400, kind: 'gun' },
-  combatPistol: { name: 'COMBAT PISTOL', ammo: 'bulletClips', magazine: 17, cooldown: 200, damage: 1.25, speed: 100, life: 2.55, pellets: 1, spread: 0.2, beam: true, kind: 'gun' },
-
-  // Tier 4 (Endgame)
-  voidBatar: { name: 'VOID BATAR', ammo: 'voidChains', magazine: 200, cooldown: 30, damage: 0.45, speed: 400, life: 6, pellets: 1, spread: .15, voidBatarMotion: true, kind: 'gun' },
-  laserBlade: { name: 'LASER BLADE', ammo: null, cooldown: 350, damage: 4.80, range: 115, meleeDuration: .36, meleeSweep: 2.5, meleeStyle: 'laserBlade', kind: 'melee' },
-  magicGauntlet: { name: 'MAGIC GAUNTLET', ammo: 'magicGauntletAmmo', magazine: 14, cooldown: 100, damage: 1.30, speed: 440, life: .50, pellets: 1, spread: .50, kind: 'gun', oscillating: true, coneSize: .20 },
-  railgun: { name: 'RAILGUN', ammo: 'slugs', magazine: 1, cooldown: 1200, damage: 18.00, speed: 1600, life: 1, pellets: 1, spread: 0, beam: true, kind: 'gun' },
-  radBeam: { name: 'RAD BEAM', ammo: 'radCells', magazine: 8, range: 600, damage: 0.05, radiationDamage: .5, radiationTickInterval: .1, radiationDuration: 3, radiationSlowChance: .05, radiationSlowMultiplier: .85, kind: 'gun', continuousBeam: true },
-  cosmosGauntlet: { name: 'COSMOS GAUNTLET', ammo: 'cosmosGauntletAmmo', magazine: 16, cooldown: 100, damage: 1.60, speed: 450, life: 0.8, pellets: 2, spread: .60, kind: 'gun', oscillating: true, coneSize: .25 }
-};
+const { resourceTypes, weaponCatalog } = window.FTHEquipment;
 const sanctuaryProjects = {
   medical: { name: 'MEDICAL WING', npc: 'medic', x: 370, y: 620,
     benefits: ['Medkit crafting beside the Medic.', '15% lower medkit material costs, rounded down; minimum one.'] },
@@ -441,81 +347,12 @@ const sanctuaryProjects = {
   depot: { name: 'SUPPLY DEPOT', npc: 'quartermaster', x: -680, y: -430, industrial: true,
     benefits: ['One-click ammo orders for the equipped weapon.', 'Saved multi-weapon resupply list and combined cost preview.'] }
 };
-const weaponModCatalog = {
-  stabilizer: { name: 'STABILIZER', slot: 'handling', description: '25% less spread; 10% slower firing.' },
-  quickLoader: { name: 'QUICK LOADER', slot: 'handling', description: '20% shorter empty-magazine recovery; 15% smaller magazine (rounded down).' },
-  balancedGrip: { name: 'BALANCED GRIP', slot: 'handling', description: '15% shorter attack cooldown; 10% less damage.' },
-  focusAssembly: { name: 'FOCUS ASSEMBLY', slot: 'handling', description: '20% more reach; 10% less direct damage.' },
-  penetrator: { name: 'PENETRATOR', slot: 'specialization', description: 'Hit one additional enemy; 20% less damage.' },
-  scatterChoke: { name: 'SCATTER CHOKE', slot: 'specialization', description: '30% narrower spread; two fewer pellets.' },
-  concussivePayload: { name: 'CONCUSSIVE PAYLOAD', slot: 'specialization', description: '25% larger blast; 20% less damage.' },
-  lingeringFlame: { name: 'LINGERING FLAME', slot: 'specialization', description: '50% longer burn; 20% less burn damage per tick.' },
-  heavyEdge: { name: 'HEAVY EDGE', slot: 'specialization', description: '25% more damage; 20% longer attack cooldown.' },
-  focusedDischarge: { name: 'FOCUSED DISCHARGE', slot: 'specialization', description: '20% more direct damage; 25% longer firing cooldown.' },
-  sustainedExposure: { name: 'SUSTAINED EXPOSURE', slot: 'specialization', description: '25% longer radiation; 20% less direct beam damage.' },
-  focusedOrbit: { name: 'FOCUSED ORBIT', slot: 'specialization', description: '25% tighter projectile cone; 15% shorter reach.' },
-  shortChain: { name: 'SHORT CHAIN', slot: 'specialization', description: '20% faster firing; 30% shorter projectile lifetime.' }
-};
-const modResearch = {
-  focusAssembly: { metric: 'encounters', target: 12, label: 'Encounter 12 enemy variants' },
-  concussivePayload: { metric: 'events', target: 3, label: 'Complete 3 world events' },
-  lingeringFlame: { metric: 'kills', target: 25, label: 'Record 25 player defeats in the journal' },
-  focusedOrbit: { metric: 'encounters', target: 20, label: 'Encounter 20 enemy variants' }
-};
+const { weaponModCatalog, modResearch, freshWeaponMods, weaponAcceptsMod, weaponModCost } = window.FTHEquipment;
 function freshSanctuaryProgress() {
   return { version: 1, projects: Object.fromEntries(Object.keys(sanctuaryProjects).map(id => [id, 0])), plans: [], resupply: [] };
 }
-function freshWeaponMods() { return { version: 1, weapons: {}, looseAmmo: {} }; }
-function weaponAcceptsMod(weaponId, modId) {
-  const weapon = weaponCatalog[weaponId];
-  if (!weapon || !Object.hasOwn(weaponModCatalog, modId)) return false;
-  const conventional = ['sidearm', 'duelSidearm', 'smg', 'minigun', 'shotgun', 'burstRifle', 'sniper', 'grenadeLauncher', 'railgun'];
-  switch (modId) {
-    case 'stabilizer': return weapon.spread > 0 && !weapon.beam && !weapon.continuousBeam;
-    case 'quickLoader': return conventional.includes(weaponId) && weapon.magazine > 1;
-    case 'balancedGrip': case 'heavyEdge': return weapon.kind === 'melee';
-    case 'focusAssembly': return ['laser', 'combatPistol', 'pulseCarbine', 'railgun', 'voidBatar', 'radBeam', 'magicGauntlet', 'cosmosGauntlet'].includes(weaponId);
-    case 'penetrator': return conventional.includes(weaponId) && weapon.pellets === 1 && !weapon.beam && !weapon.blast;
-    case 'scatterChoke': return weaponId === 'shotgun';
-    case 'concussivePayload': return ['grenadeLauncher', 'pulseCarbine'].includes(weaponId);
-    case 'lingeringFlame': return weaponId === 'flamethrower';
-    case 'focusedDischarge': return ['laser', 'combatPistol', 'railgun'].includes(weaponId);
-    case 'sustainedExposure': return weaponId === 'radBeam';
-    case 'focusedOrbit': return ['magicGauntlet', 'cosmosGauntlet'].includes(weaponId);
-    case 'shortChain': return weaponId === 'voidBatar';
-    default: return false;
-  }
-}
 function getWeaponStats(weaponId = game.weapon, run = game) {
-  const weapon = { ...weaponCatalog[weaponId] };
-  const mods = run.weaponMods.weapons[weaponId];
-  for (const id of [mods?.handling, mods?.specialization]) {
-    switch (id) {
-      case 'stabilizer': weapon.spread *= .75; weapon.cooldown /= .9; break;
-      case 'quickLoader': weapon.magazine = Math.max(1, Math.floor(weapon.magazine * .85)); weapon.emptyReloadMultiplier = .8; break;
-      case 'balancedGrip': weapon.cooldown *= .85; weapon.damage *= .9; break;
-      case 'focusAssembly':
-        if (weapon.continuousBeam) weapon.range *= 1.2;
-        else weapon.speed *= 1.2;
-        if (weapon.voidBatarMotion) weapon.voidBatarAccelerationMultiplier = 1.2;
-        weapon.damage *= .9;
-        break;
-      case 'penetrator': weapon.pierceHits = 2; weapon.damage *= .8; break;
-      case 'scatterChoke': weapon.spread *= .7; weapon.pellets -= 2; break;
-      case 'concussivePayload':
-        if (weapon.blast) weapon.blast *= 1.25;
-        if (weapon.pulseBlastRadius) weapon.pulseBlastRadius *= 1.25;
-        weapon.damage *= .8;
-        break;
-      case 'lingeringFlame': weapon.burnDuration *= 1.5; weapon.burnDamage *= .8; break;
-      case 'heavyEdge': weapon.damage *= 1.25; weapon.cooldown *= 1.2; break;
-      case 'focusedDischarge': weapon.damage *= 1.2; weapon.cooldown *= 1.25; break;
-      case 'sustainedExposure': weapon.radiationDuration *= 1.25; weapon.damage *= .8; break;
-      case 'focusedOrbit': weapon.spread *= .75; weapon.coneSize *= .75; weapon.life *= .85; break;
-      case 'shortChain': weapon.cooldown /= 1.2; weapon.life *= .7; break;
-    }
-  }
-  return weapon;
+  return window.FTHEquipment.computeWeaponStats(weaponId, run.weaponMods.weapons[weaponId]);
 }
 function reachedSanctuarySectorThree(run = game) {
   return [...run.discovered].some(key => /^sector-[2-5]-[0-3]$/.test(key)) || run.discovered.has('void');
@@ -525,10 +362,6 @@ function sanctuaryProjectCost(id, level = game.sanctuary.projects[id]) {
   return level === 0
     ? industrial ? { iron: 12, steel: 6, fuel: 4 } : { wood: 12, iron: 8, fiber: 4 }
     : industrial ? { steel: 16, crystal: 8, relic: 1 } : { steel: 10, crystal: 6, fuel: 4 };
-}
-function weaponModCost(weaponId, modId) {
-  if (weaponModCatalog[modId].slot === 'handling') return { steel: 4, crystal: 2 };
-  return weaponRecipes[weaponId].cost.relic ? { steel: 12, crystal: 8, relic: 1 } : { steel: 8, crystal: 4 };
 }
 function researchProgress(id, run = game) {
   const metric = modResearch[id].metric;
@@ -798,266 +631,26 @@ function renderSanctuaryServices(npcId) {
 }
 
 // ==================== AMMO CRAFTING BATCHES ====================
-const ammoCatalog = {
-  pistolAmmo: { name: 'PISTOL AMMO', amount: 12, cost: { rawIron: 2, fuel: 1 } }, 
-  shells: { name: 'SHOTGUN SHELLS', amount: 16, cost: { rawIron: 3, fuel: 2 } }, 
-  minigunAmmo: { name: 'MINIGUN BELT', amount: 1, cost: { steel: 4, fuel: 2 } },
-  rifleAmmo: { name: 'RIFLE AMMO', amount: 15, cost: { iron: 3, fuel: 2 } },
-  marksmanAmmo: { name: 'MARKSMAN ROUNDS', amount: 10, cost: { steel: 4, crystal: 1 } },
-  smgAmmo: { name: 'SMG AMMO', amount: 10, cost: { rawIron: 3, fuel: 2 } }, 
-  cells: { name: 'LASER CELLS', amount: 10, cost: { crystal: 3, steel: 1 } }, 
-  grenades: { name: 'GRENADE CASINGS', amount: 8, cost: { iron: 2, fuel: 4 } }, 
-  slugs: { name: 'RAIL SLUGS', amount: 8, cost: { steel: 4, crystal: 2 } }, 
-  fuelCells: { name: 'FLAME FUEL', amount: 8, cost: { fuel: 8, rawIron: 2 } }, 
-  pulseCells: { name: 'PULSE CELLS', amount: 10, cost: { crystal: 4, steel: 2 } },
-  bulletClips: { name: 'BULLET CLIPS', amount: 5, cost: { steel: 3, fuel: 1} }, 
-  voidChains: {name:`VOID CHAINS`, amount:4, cost: {steel:6 , fuel:4 , crystal:3 } },
-  radCells: { name: 'RAD CELLS', amount: 8, cost: { crystal: 2, fuel: 2, steel: 2 } },
-  magicGauntletAmmo: { name: 'MAGIC GAUNTLET CLIPS', amount: 14, cost: {} },
-  cosmosGauntletAmmo: { name: 'COSMOS GAUNTLET CLIPS', amount: 12, cost: {} }
-};
+const { ammoCatalog } = window.FTHEquipment;
 
-// ==================== REBALANCED ENEMIES ====================
-const enemyVariants = [
-  { name: 'SKIRMISHER', hp: 0.60, speed: 1.3, radius: .85, damage: .8, contactDamage: 2, score: 80, drops: 1 },
-  { name: 'HUNTER', hp: 1.20, speed: 1.08, radius: 1, damage: 1, contactDamage: 3, score: 110, drops: 2 },
-  { name: 'TANK', hp: 8.00, speed: .58, radius: 1.65, damage: 1.8, contactDamage: 4, score: 240, drops: 3 },
-  { name: 'ELITE', hp: 6.00, speed: 1.15, radius: 1.25, damage: 1.35, contactDamage: 28, score: 300, drops: 3 },
-  { name: 'MINI-BOSS', hp: 25.00, speed: .78, radius: 2.15, damage: 2.5, contactDamage: 35, score: 750, drops: 5, boss: true }
-];
-
-// ====================Weapons====================
-const weaponRecipes = {
-  // Tier 1 (Early Game - Basic Resources)
-  sidearm: { name: 'SIDEARM', time: 3, cost: { iron: 2, wood: 2 }, weapon: 'sidearm' },
-  machete: { name: 'MACHETE', time: 4, cost: { rawIron: 4, wood: 3 }, weapon: 'machete' },
-  spear: { name: 'SPEAR', time: 4, cost: { rawIron: 3, wood: 5 }, weapon: 'spear' },
-  smg: { name: 'SMG', time: 5, cost: { iron: 5, fuel: 2 }, weapon: 'smg' },
-  duelSidearm: { name: 'DUEL SIDEARM', time: 6, cost: { iron: 4, wood: 3, sidearm: 1 }, weapon: 'duelSidearm' },
-
-  // Tier 2 (Mid Game - Refined Metals & Fuel)
-    minigun: { name: 'MINIGUN', time: 12, cost: { steel: 12, fuel: 6 }, weapon: 'minigun' },
-  shotgun: { name: 'SHOTGUN', time: 8, cost: { steel: 5, wood: 4 }, weapon: 'shotgun' },
-  burstRifle: { name: 'BURST RIFLE', time: 8, cost: { steel: 6, iron: 4 }, weapon: 'burstRifle' },
-  flamethrower: { name: 'FLAMETHROWER', time: 9, cost: { steel: 4, fuel: 8 }, weapon: 'flamethrower' },
-  warHammer: { name: 'WAR HAMMER', time: 9, cost: { steel: 6, stone: 8 }, weapon: 'warHammer' },
-  sniper: { name: 'SNIPER', time: 10, cost: { steel: 8, crystal: 2 }, weapon: 'sniper' },
-
-  // Tier 3 (Late Mid Game - High Steel & Crystal Integration)
-  laser: { name: 'LASER', time: 12, cost: { steel: 6, crystal: 6 }, weapon: 'laser' },
-  grenadeLauncher: { name: 'GRENADE LAUNCHER', time: 13, cost: { steel: 8, fuel: 8 }, weapon: 'grenadeLauncher' },
-  pulseCarbine: { name: 'PULSE CARBINE', time: 14, cost: { steel: 10, crystal: 5 }, weapon: 'pulseCarbine' },
-  combatPistol: { name: 'COMBAT PISTOL', time: 10, cost: { steel: 6, crystal: 3, wood: 4 }, weapon: 'combatPistol' },
-  laserBlade: { name: 'LASER BLADE', time: 12, cost: { steel: 8, crystal: 4, relic: 1 }, weapon: 'laserBlade' },
-
-  // Tier 4 (Endgame / Exotic - Relics & Atlas Crystals)
-  
-  voidBatar: { name: 'VOID BATAR', time: 18 , cost: { steel: 18, crystal: 20, relic: 2, atlasCrystal: 1, minigun: 1}, weapon: 'voidBatar' }, //void batar is going to have a special crafting component dropped by void rift mini bosses
-  magicGauntlet: { name: 'MAGIC GAUNTLET', time: 12, cost: { crystal: 12, steel: 6, relic: 1 }, weapon: 'magicGauntlet' },
-  railgun: { name: 'RAILGUN', time: 12, cost: { steel: 16, crystal: 8, relic: 2 }, weapon: 'railgun' },
-  radBeam: { name: 'RAD BEAM', time: 18, cost: { steel: 4, fuel: 4, crystal: 8, railgun: 1, atlasCrystal: 1, relic: 2 }, weapon: 'radBeam' },
-  cosmosGauntlet: { name: 'COSMOS GAUNTLET', time: 18, cost: { crystal: 16, steel: 8, relic: 2, atlasCrystal: 1, magicGauntlet: 1 }, weapon: 'cosmosGauntlet' }
-};
-const armorCatalog = {
-  scoutArmor: { name: 'SCOUT ARMOR', moveMultiplier: 1.12, description: '+12% movement speed' },
-  reinforcedArmor: { name: 'REINFORCED ARMOR', contactDamageReduction: .15, description: '-15% contact damage' },
-  hazardArmor: { name: 'HAZARD ARMOR', hazardDamageReduction: .35, statusDamageReduction: .35, description: '-35% hazard and status damage' },
-  voidArmor: { name: 'VOID ARMOR', voidDamageReduction: .30, description: '-30% Void projectile damage' },
-  hazmatSuit: { name: 'HAZMAT SUIT', hazardDamageReduction: .25, radioactiveHazardDamageReduction: 1, radioactiveBlindImmunity: true, description: '-25% hazard damage; immune to radiation damage and blinding' },
-  continuityWeave: { name: 'CONTINUITY WEAVE', moveMultiplier: 1.08, voidDamageReduction: .35, contactDamageReduction: .18, description: '+8% speed, -35% Void projectile damage, -18% contact damage' }
-};
-const armorRecipes = {
-  scoutArmor: { name: 'SCOUT ARMOR', time: 8, cost: { steelPlate: 2, fiber: 3 }, armor: 'scoutArmor' },
-  reinforcedArmor: { name: 'REINFORCED ARMOR', time: 10, cost: { steelPlate: 4, stone: 3 }, armor: 'reinforcedArmor' },
-  hazardArmor: { name: 'HAZARD ARMOR', time: 12, cost: { steelPlate: 6, fiber: 4, crystal: 2 }, armor: 'hazardArmor' },
-  voidArmor: { name: 'VOID ARMOR', time: 18, cost: { steelPlate: 8, relic: 1, atlasCrystal: 1 }, armor: 'voidArmor' },
-  hazmatSuit: { name: 'HAZMAT SUIT', time: 16, cost: { steelPlate: 8, fiber: 8, crystal: 6, atlasCrystal: 1 }, armor: 'hazmatSuit' },
-  continuityWeave: { name: 'CONTINUITY WEAVE', time: 20, cost: { steelPlate: 10, fiber: 8, atlasCrystal: 2 }, armor: 'continuityWeave' }
-};
+const { enemyVariants } = window.FTHEnemyCatalog;
+const { weaponRecipes, armorCatalog, armorRecipes } = window.FTHEquipment;
 function getArmorEffects() { return armorCatalog[game.armor] || {}; }
-function getHazardDamageReduction(armor, hazard, biomeKey) {
-  if (armor.radioactiveHazardDamageReduction && (biomeKey === 'sector-5-1'
-      || hazard?.name === 'RADIOACTIVE FALLOUT' || hazard?.name === 'NEBULA RADIATION')) {
-    return armor.radioactiveHazardDamageReduction;
-  }
-  return armor.hazardDamageReduction || 0;
-}
-const biomeEffectProfiles = [
-  { healthRegen: 4, damageMultiplier: 1.1, enemySpeedMultiplier: 1.05 },
-  { moveMultiplier: 1.25, damageMultiplier: 1.15, enemySpeedMultiplier: 1.05 },
-  { fireCooldownMultiplier: .6, damageMultiplier: 1.1, moveMultiplier: .9 },
-  { salvageMultiplier: 2.25, damageMultiplier: 1.1, enemySpeedMultiplier: 1.08 },
-  { pulseCooldownMultiplier: .45, damageMultiplier: 1.15, enemySpeedMultiplier: 1.05 },
-  { enemySpeedMultiplier: .65, damageMultiplier: 1.15, moveMultiplier: .9 },
-  { moveMultiplier: 1.3, damageMultiplier: 1.15, enemySpeedMultiplier: 1.08 },
-  { healthRegen: 3, damageMultiplier: 1.15, fireCooldownMultiplier: 1.1 },
-  { salvageMultiplier: 2.5, damageMultiplier: 1.1, enemySpeedMultiplier: 1.1 },
-  { fireCooldownMultiplier: .55, damageMultiplier: 1.15, moveMultiplier: .9 },
-  { moveMultiplier: 1.28, damageMultiplier: 1.1, enemySpeedMultiplier: 1.08 },
-  { pulseCooldownMultiplier: .4, damageMultiplier: 1.15, enemySpeedMultiplier: 1.08 },
-  { enemySpeedMultiplier: .6, damageMultiplier: 1.15, moveMultiplier: .9 },
-  { healthRegen: 4.5, damageMultiplier: 1.1, enemySpeedMultiplier: 1.08 },
-  { salvageMultiplier: 2.25, damageMultiplier: 1.1, fireCooldownMultiplier: 1.1 },
-  { fireCooldownMultiplier: .55, damageMultiplier: 1.15, moveMultiplier: .9 },
-  { moveMultiplier: 1.3, damageMultiplier: 1.15, enemySpeedMultiplier: 1.1 },
-  { pulseCooldownMultiplier: .4, damageMultiplier: 1.15, moveMultiplier: .9 },
-  { healthRegen: 3.5, damageMultiplier: 1.15, enemySpeedMultiplier: 1.08 },
-  { salvageMultiplier: 2.75, damageMultiplier: 1.1, enemySpeedMultiplier: 1.1 },
-  { fireCooldownMultiplier: .5, damageMultiplier: 1.15, moveMultiplier: .9 },
-  { moveMultiplier: 1.35, damageMultiplier: 1.15, enemySpeedMultiplier: 1.1 },
-  { enemySpeedMultiplier: .55, damageMultiplier: 1.15, fireCooldownMultiplier: 1.1 },
-  { pulseCooldownMultiplier: .35, damageMultiplier: 1.15, moveMultiplier: .9 }
-];
-const biomeHazards = [
-  { name: 'ACID MIST', description: 'Corrosive fog drains health over time.', damagePerSecond: 1 },
-  { name: 'SEARING HEAT', description: 'Extreme heat steadily burns the player.', damagePerSecond: 1.5 },
-  { name: 'FLASH FREEZE', description: 'Freezing air slows movement and chips away at health.', damagePerSecond: 1.5 },
-  { name: 'CHOKING ASH', description: 'Ash clouds damage the player over time.', damagePerSecond: 2 },
-  { name: 'ARC LIGHTNING', description: 'Electrical storms periodically shock the player.', damagePerSecond: 1.5 },
-  { name: 'ROOT SNARE', description: 'Living roots slow movement and cause minor damage.', damagePerSecond: 1.5 },
-  { name: 'MIRAGE BURN', description: 'Reflected sunlight scorches the player.', damagePerSecond: 2 },
-  { name: 'PERMAFROST', description: 'Biting cold slows the player and causes damage.', damagePerSecond: 1.5 },
-  { name: 'BONE SPLINTERS', description: 'Jagged bone growths cut the player while moving.', damagePerSecond: 2 },
-  { name: 'EMBER TIDE', description: 'Rising embers burn the player over time.', damagePerSecond: 2.5 },
-  { name: 'BLACKROOT SPORES', description: 'Toxic spores weaken the player continuously.', damagePerSecond: 2 },
-  { name: 'GRAVITY SURGE', description: 'Gravity waves slow movement and crush the player.', damagePerSecond: 2 },
-  { name: 'THUNDERBOLTS', description: 'Citadel lightning strikes the player over time.', damagePerSecond: 2.5 },
-  { name: 'BLOOD RAIN', description: 'Corrosive crimson rain damages the player.', damagePerSecond: 2 },
-  { name: 'NULL COLD', description: 'Null energy freezes movement and drains health.', damagePerSecond: 2 },
-  { name: 'WRAITH DRAIN', description: 'Phase-shifted spirits slowly drain vitality.', damagePerSecond: 2 },
-  { name: 'DARKNESS', description: 'The lightless valley steadily saps health.', damagePerSecond: 1.5 },
-  { name: 'STARFIRE', description: 'Falling stellar fire burns the player.', damagePerSecond: 3 },
-  { name: 'NEBULA RADIATION', description: 'Cosmic radiation damages the player over time.', damagePerSecond: 2 },
-  { name: 'PRESSURE CRUSH', description: 'Deep-space pressure steadily damages the player.', damagePerSecond: 2.5 },
-  { name: 'VOID CORRUPTION', description: 'Reality tears drain health continuously.', damagePerSecond: 2.5 },
-  { name: 'RADIOACTIVE FALLOUT', description: 'Radioactive fallout damages the player over time.', damagePerSecond: 3 },
-  { name: 'STAR COLLAPSE', description: 'A dying star radiates lethal heat.', damagePerSecond: 3 },
-  { name: 'ENDLESS VOID', description: 'The infinite dark steadily consumes health.', damagePerSecond: 3.5 }
-];
-const hazardVisuals = ['acid-pool', 'fire-crater', 'ice-spikes', 'ash-vent', 'lightning-pylon', 'root-patch', 'glass-shards', 'frost-rift', 'bone-pile', 'ember-pool', 'spore-ring', 'gravity-well', 'storm-pylon', 'blood-pool', 'null-ice', 'wraith-rift', 'shadow-patch', 'starfire-crater', 'nebula-cloud', 'pressure-ring', 'void-rift', 'radioactive-cloud', 'star-core', 'dark-pool'];
-const enemyFamilies = [
-  ['MIRE CRAWLER', null, null], ['CINDER HOUND', null, null], ['ICE MAW', null, null], ['ASH STALKER', null, null],
-  ['THUNDER RAM', 'STRAIGHT DASH', 'dash'], ['IRONWOOD TREANT', 'DAMAGE NEGATION', 'damage-ignore'], ['MIRAGE WRAITH', 'BURNING DEATH BURST', 'death-burn'], ['FROSTBURROWER', 'FREEZING AURA', 'slow-aura'],
-  ['BONE HARVESTER', 'BONE SHARD BURST', 'damage-burst'], ['EMBER SERPENT', 'DEATHBOUND FIREBALLS', 'death-fireballs'], ['SPORE BRUTE', 'BRAMBLE SNARE', 'bramble'], ['GRAVITY LEECH', 'GRAVITY WELL', 'gravity-fields-pull'],
-  ['STORM KNIGHT', 'LIGHTNING SWORD', 'storm-sword'], ['BLOOD HUNTER', 'BLOOD TRAIL', 'damage-trail'], ['NULL PHANTOM', 'NULL EXPLOSION', 'death-explosion'], ['WRAITH EATER', 'WRAITH PEST', 'spawn-pest'],
-  ['DUSK STAG', 'DECAY DASH', 'decay-dash'], ['STARFIRE GOLEM', 'LINGERING FIRE', 'fire-explosion'], ['NEBULA SWARM', 'NEBULA MISSILES', 'nebula-missiles'], ['PRESSURE TITAN', 'ARC PROJECTILES', 'arc-projectiles'],
-  ['VOID CRAWLER', 'RIFT PORTAL', 'rift-portal'], ['GLOWING AMALGM', 'RADIOACTIVE AURA', 'radioactive-aura'], ['STAR EATER', 'DEATH EXPLOSION', 'dead-star-explosion'], ['ENDLESS SHADE', 'DARK SPIN', 'spin-attack']
-];
-const sectorOneMiniBossAbilities = [
-  { ability: 'TOXIC BURST', effect: 'toxic-boss-burst' },
-  { ability: 'SCORCHED SHOT', effect: 'scorched-boss-shot' },
-  { ability: 'FROZEN AURA', effect: 'frozen-boss-aura' },
-  { ability: 'ASHEN AURA', effect: 'ashen-boss-aura' }
-];
-const sectorOneBossAuraRadius = 150;
-const sectorTwoMiniBossAbilities = [
-  { ability: 'THUNDER CHARGE', effect: 'thunder-boss-aura' },
-  { ability: 'IRONWOOD SHIELD', effect: 'ironwood-boss-shield' },
-  { ability: 'MIRAGE EXCHANGE', effect: 'glass-boss-teleport-shot' },
-  { ability: 'FROST AURA SHOT', effect: 'frost-boss-projectile' }
-];
-const sectorTwoBossAuraRadius = 150;
-const sectorThreeMiniBossAbilities = [
-  { ability: 'BONE BURST', effect: 'bone-boss-burst' },
-  { ability: 'EMBER VOLLEY', effect: 'ember-boss-volley' },
-  { ability: 'ORBITING BRAMBLES', effect: 'blackroot-boss-brambles' },
-  { ability: 'GRAVITY AURA', effect: 'gravity-boss-aura' }
-];
-const sectorThreeBossAuraRadius = 250;
-const blackrootBossBrambleLength = 110;
-const blackrootBossBrambleRadius = 14;
-const sectorFourMiniBossAbilities = [
-  { ability: 'STORM STRIKE', effect: 'storm-boss-strikes' },
-  { ability: 'CRIMSON TRAIL SHOTS', effect: 'crimson-boss-trails' },
-  { ability: 'NULL ICE LANE', effect: 'null-boss-lane' },
-  { ability: 'WRAITH GUARD', effect: 'wraith-boss-guards' }
-];
-const nullBossLaneLength = 250;
-const nullBossLaneWidth = 50;
-const sectorFiveMiniBossAbilities = [
-  { ability: 'DECAY VOLLEY', effect: 'sunless-boss-volley' },
-  { ability: 'STARFIRE PIERCE', effect: 'starfire-boss-pierce' },
-  { ability: 'NEBULA SALVO', effect: 'nebula-boss-salvo' },
-  { ability: 'ABYSSAL WAVE', effect: 'abyssal-boss-wave' }
-];
-const abyssalBossWaveMaxRadius = 240;
-const sectorSixMiniBossAbilities = [
-  { ability: 'RIFT SPAWN VOLLEY', effect: 'rift-boss-volley' },
-  { ability: 'RADIOACTIVE BOMBARDMENT', effect: 'radioactive-boss-bomb' },
-  { ability: 'DEAD STAR AURA', effect: 'dead-star-boss-aura' },
-  { ability: 'INFINITE CHARGE', effect: 'dark-boss-charge' }
-];
-const deadStarBossAuraRadius = 250;
-const darkBossDashCircleRadius = 38;
+const { getHazardDamageReduction, requiresBlueprint, getBlueprintRepCost, getBlueprintSalvageCost,
+  getBlueprintRequirementLabel, getBlueprintName } = window.FTHEquipment;
+const {
+  enemyFamilies, sectorOneMiniBossAbilities, sectorTwoMiniBossAbilities, sectorThreeMiniBossAbilities,
+  sectorFourMiniBossAbilities, sectorFiveMiniBossAbilities, sectorSixMiniBossAbilities,
+  sectorOneBossAuraRadius, sectorTwoBossAuraRadius, sectorThreeBossAuraRadius,
+  blackrootBossBrambleLength, blackrootBossBrambleRadius, nullBossLaneLength, nullBossLaneWidth,
+  abyssalBossWaveMaxRadius, deadStarBossAuraRadius, darkBossDashCircleRadius
+} = window.FTHEnemyCatalog;
 
-const journalBossAbilities = [
-  ...sectorOneMiniBossAbilities, ...sectorTwoMiniBossAbilities, ...sectorThreeMiniBossAbilities,
-  ...sectorFourMiniBossAbilities, ...sectorFiveMiniBossAbilities, ...sectorSixMiniBossAbilities
-];
-const journalFamilyAdvice = [
-  'Keep moving and avoid being surrounded.', 'Leave space to retreat between attacks.',
-  'Keep a clear escape route through the pack.', 'Thin the pack before it can surround you.',
-  'Sidestep its straight dash.', 'Its damage negation can interrupt an otherwise clean hit.',
-  'Move away from the burning burst when it dies.', 'Fight beyond its freezing aura when possible.',
-  'Leave room to dodge its bone shards.', 'Watch for fireballs even after it dies.',
-  'Avoid the brambles; snares make follow-up attacks harder to escape.', 'Move away from gravity wells before they pull you into danger.',
-  'Keep clear of its lightning sword.', 'Do not follow directly through its damaging trail.',
-  'Move away before its death explosion.', 'Deal with its pests while keeping the owner in sight.',
-  'Sidestep the dash and watch for decay.', 'Avoid lingering fire after an explosion.',
-  'Watch for missiles approaching separately from the swarm.', 'Leave space to dodge arcing projectiles.',
-  'A kill can open a portal that brings more enemies.', 'Keep outside the radiation aura; Hazmat blocks radiation damage.',
-  'Move away from its death explosion.', 'Back away when its spin attack begins.'
-];
-const journalEnemyCatalog = Object.fromEntries([
-  ...enemyFamilies.flatMap(([name, ability], familyIndex) => enemyVariants.map((variant, variantIndex) => ({
-    id: `family-${familyIndex}-${variantIndex}`, name, variant: variant.name, boss: Boolean(variant.boss),
-    habitat: sectorRegions[Math.floor(familyIndex / 4)][familyIndex % 4].name,
-    color: sectorRegions[Math.floor(familyIndex / 4)][familyIndex % 4].color,
-    abilities: [...new Set([variant.boss ? journalBossAbilities[familyIndex].ability : ability,
-      variant.boss && familyIndex >= 4 ? ability : null].filter(Boolean))],
-    advice: journalFamilyAdvice[familyIndex],
-    notes: variant.boss
-      ? 'This mini-boss has a dedicated ability in addition to its biome hazards. Watch its attack cues.'
-      : `${variant.name} variant. ${variant.contactDamage >= 25 ? 'Heavy contact damage makes close combat especially dangerous.' : 'Control spacing rather than trading contact hits.'}`
-  }))),
-  ...enemyVariants.filter(variant => !variant.boss).map((variant, index) => ({
-    id: `sentinel-${index}`, name: 'CONTINUITY SENTINEL', variant: variant.name, boss: false,
-    habitat: 'CONTINUITY FACILITY', color: '#0a4f44', abilities: [],
-    advice: 'Clear the room while keeping the route back to its entrance open.',
-    notes: 'Facility doors can remain sealed until all room defenders are defeated.'
-  })),
-  { id: 'void-worm', name: 'VOID WORM', variant: 'COLOSSAL', habitat: 'THE VOID', color: '#8f7cff', boss: false,
-    abilities: ['VOID BURROW'], advice: 'Keep moving and leave room around its body.',
-    notes: 'Some worms can split into smaller threats when defeated.' },
-  { id: 'void-walker', name: 'VOID WALKER', variant: 'HEAVY', habitat: 'THE VOID', color: '#8f7cff', boss: false,
-    abilities: ['PROJECTILE VOLLEYS'], advice: 'Strafe its volleys rather than retreating along their path.',
-    notes: 'Walkers wander until provoked. Leave space before starting a fight.' },
-  { id: 'void-stalker', name: 'VOID STALKER', variant: 'PORTAL GUARDIAN', habitat: 'THE VOID', color: '#b34dff', boss: true,
-    abilities: ['LUNGES', 'RIFT MARKS', 'RADIAL VOLLEYS', 'SPREAD SHOTS', 'CROSSING RIFTS', 'SHOCKWAVE'],
-    advice: 'Sidestep lunges and spreads, dodge crossing lanes diagonally, and leave the shockwave circle.',
-    notes: 'Three health phases. Phase two chains two attacks; phase three chains three. Counter after the chain ends.' },
-  { id: 'foreman', name: 'THE FOREMAN', variant: 'CONTINUITY OVERSEER', habitat: 'CONTINUITY CRUCIBLE', color: '#ff925e', boss: true,
-    abilities: ['SLAMS', 'CHARGES', 'PROJECTILE VOLLEYS', 'FLOOR LANES', 'RELAY GRID', 'HORDE REINFORCEMENTS'],
-    advice: 'Watch floor warnings and purple gates. Manage reinforcements without losing sight of the boss.',
-    notes: 'Three health phases escalate both attacks and reinforcement waves. Victory shuts down the remaining horde.' },
-  { id: 'wraith-pest', name: 'WRAITH PEST', variant: 'PEST', habitat: 'WRAITH MOOR', color: '#a88fd0', boss: false,
-    abilities: ['PURSUIT'], advice: 'Watch for pests approaching while you attack their owner.',
-    notes: 'Pests can be replaced while their owner remains alive.' },
-  { id: 'wraith-guard', name: 'WRAITH GUARD', variant: 'GUARD', habitat: 'WRAITH MOOR', color: '#a88fd0', boss: false,
-    abilities: ['ORBITING GUARD'], advice: 'Clear the orbiting guards to expose their owner.',
-    notes: 'The exposed window is temporary; the owner can replace its guards.' },
-  { id: 'nebula-missile', name: 'NEBULA MISSILE', variant: 'MISSILE', habitat: 'DYING NEBULA', color: '#d58ee0', boss: false,
-    abilities: ['HOMING'], advice: 'Keep distance from approaching missiles.',
-    notes: 'Missiles lose health over time, but can still detonate when destroyed.' }
-].map(entry => [entry.id, entry]));
-
-sectorRegions.flat().forEach((biome, index) => { biome.effects = { moveMultiplier: 1, damageMultiplier: 1, enemySpeedMultiplier: 1, fireCooldownMultiplier: 1, pulseCooldownMultiplier: 1, healthRegen: 0, salvageMultiplier: 1, hazard: { ...biomeHazards[index], visual: hazardVisuals[index], zoneDamagePerSecond: biomeHazards[index].damagePerSecond }, ...biomeEffectProfiles[index] }; });
-sectorRegions.flat().forEach((biome, index) => { const family = enemyFamilies[index]; biome.enemyFamily = { name: family[0], ability: family[1], effect: family[2] }; });
-function hasEnemyEffect(enemy, effect) {
-  return enemy.effect === effect || enemy.familyEffect === effect;
-}
-function seededRandom(seed) { let value = seed >>> 0; return () => { value = (value * 1664525 + 1013904223) >>> 0; return value / 4294967296; }; }
-function randomizeBiomeData(seed) { const random = seededRandom(seed); const positives = [() => ({ healthRegen: 3 + random() * 3 }), () => ({ moveMultiplier: 1.15 + random() * .25 }), () => ({ fireCooldownMultiplier: .55 + random() * .2 }), () => ({ pulseCooldownMultiplier: .35 + random() * .2 }), () => ({ salvageMultiplier: 1.75 + random() * 1.25 }), () => ({ enemySpeedMultiplier: .55 + random() * .2 })]; const negatives = [() => ({ damageMultiplier: 1.05 + random() * .1 }), () => ({ enemySpeedMultiplier: 1.05 + random() * .1 }), () => ({ moveMultiplier: .88 + random() * .07 }), () => ({ fireCooldownMultiplier: 1.05 + random() * .1 }), () => ({ pulseCooldownMultiplier: 1.05 + random() * .1 })]; sectorRegions.flat().forEach((biome, index) => { const positive = positives[Math.floor(random() * positives.length)](); const firstNegative = negatives[Math.floor(random() * negatives.length)](); const secondNegative = negatives[Math.floor(random() * negatives.length)](); const hazard = biome.effects.hazard; const sectorHazardMultiplier = .35 + Math.floor(index / 4) * .23; biome.effects = { moveMultiplier: 1, damageMultiplier: 1, enemySpeedMultiplier: 1, fireCooldownMultiplier: 1, pulseCooldownMultiplier: 1, healthRegen: 0, salvageMultiplier: 1, hazard: { ...hazard, damagePerSecond: biomeHazards[index].damagePerSecond * sectorHazardMultiplier, zoneDamagePerSecond: 3.5 + random() * 3 }, ...positive, ...firstNegative, ...secondNegative }; Object.assign(biome.effects, positive); if (index % 2 === 0) biome.effects.hazard.zoneDamagePerSecond += 1; }); }
+const journalEnemyCatalog = window.FTHJournal.journalEnemyCatalog;
+const journalEnemyId = window.FTHJournal.journalEnemyId;
+const hasEnemyEffect = window.FTHEnemyCatalog.hasEnemyEffect;
+function seededRandom(seed) { return window.FTHBiomes.seededRandom(seed); }
+function randomizeBiomeData(seed) { return window.FTHBiomes.randomizeBiomeData(seed); }
 function createSanctuaryTurrets() {
   const weaponKeys = Object.keys(beaconTurretWeapons);
   return Array.from({ length: sanctuaryTurretCount }, (_, index) => {
@@ -1154,7 +747,7 @@ function freshGame() {
     craftedStations: { workbench: 1, furnace: 1 },
     startingStationsGranted: true,
     placedStations: [],
-    questState: { active: [], completed: [], available: [], bounties: [], armorerContractsCompleted: 0, armorerContractTier: 0, tickTimer: 0, counters: { kills: 0, collected: 0, sectors: 0, relics: 0, travel: 0, survived: 0, heals: 0, repairs: 0, beaconRepairs: 0 } },
+    questState: window.FTHQuestModel.freshQuestState(),
     campaign: { completed: [], active: null, beaconId: null },
     journal: { version: 1, enemies: {}, discoveries: [] },
     worldEvents: freshWorldEvents(),
@@ -1200,46 +793,15 @@ function freshGame() {
   });
 }
 function createQuestFromTemplate(template, index = 0, bounty = false) {
-  const quest = {
-    id: `${template.id}-${bounty ? 'bounty' : 'story'}-${index}`,
-    templateId: template.id,
-    kind: bounty ? 'bounty' : 'story',
-    level: index,
-    npcId: template.npcId || null,
-    title: template.title,
-    description: template.description,
-    type: template.type,
-    target: template.target,
-    prerequisite: template.prerequisite || null,
-    timeLimit: template.timeLimit || null,
-    armorerRepReward: template.armorerRepReward || 0,
-    amount: template.amount + (bounty ? index * 4 : 0),
-    progress: 0,
-    reward: bounty ? { ...template.reward, salvage: (template.reward.salvage || 0) + index * 10 } : template.reward,
-    bounty,
-    accepted: false,
-    createdAt: Date.now()
-  };
-  return quest;
+  return window.FTHQuestModel.createQuestFromTemplate(template, index, bounty);
 }
 function createArmorerContract(level) {
-  const template = questTemplates.find(quest => quest.npcId === 'armorer');
-  return {
-    ...createQuestFromTemplate(template, level),
-    id: `${template.id}-armorer-${level}`,
-    templateId: template.id,
-    kind: 'armorer',
-    level,
-    armorerLevel: level,
-    amount: template.amount + level * 30,
-    armorerRepReward: template.armorerRepReward + level * 5,
-    reward: { ...template.reward, salvage: template.reward.salvage + level * 10 }
-  };
+  return window.FTHQuestModel.createArmorerContract(level);
 }
 function freshWorldEvents() {
-  return { version: 1, timer: 300, nextId: 1, events: [], seen: [], completed: {} };
+  return createWorldEventState();
 }
-function activeWorldEvent(run = game) { return run.worldEvents.events.find(event => event.active); }
+function activeWorldEvent(run = game) { return getActiveWorldEvent(run); }
 function overworldEnemyLimit() {
   const distance = Math.hypot(game.player.x, game.player.y);
   return distance < beaconRegionRadius ? 0 : Math.min(100, 5 + (getBiomeSector(distance) + 1) * 3 + Math.floor(distance / 260));
@@ -1273,54 +835,15 @@ function generateWorldEvent() {
   return false;
 }
 function validateWorldEvents(run) {
-  const state = run.worldEvents;
-  const validType = type => Object.hasOwn(worldEventTypes, type);
-  if (!state || state.version !== 1 || !Number.isSafeInteger(state.nextId) || state.nextId < 1
-      || !Number.isFinite(state.timer) || state.timer < 0 || state.timer > 540
-      || !Array.isArray(state.events) || state.events.length > 2
-      || !Array.isArray(state.seen) || state.seen.some(type => !validType(type))
-      || !state.completed || Object.getPrototypeOf(state.completed) !== Object.prototype
-      || Object.entries(state.completed).some(([type, count]) => !validType(type) || !Number.isSafeInteger(count) || count < 0)) {
-    throw new Error('Invalid world event state');
-  }
-  const ids = new Set();
-  for (const event of state.events) {
-    if (!event || !validType(event.type) || !Number.isSafeInteger(event.id) || event.id < 1 || event.id >= state.nextId || ids.has(event.id)
-        || ![event.x, event.y, event.originX, event.originY, event.roamTime].every(Number.isFinite) || event.roamTime < 0
-        || Math.hypot(event.originX, event.originY) < beaconRegionRadius + 850 || Math.hypot(event.originX, event.originY) > mapRadius - 850
-        || Math.hypot(event.x - event.originX, event.y - event.originY) > 140
-        || !Number.isInteger(event.sector) || event.sector < worldEventTypes[event.type].minSector || event.sector > 6
-        || event.sector !== getBiomeSector(Math.hypot(event.originX, event.originY)) + 1
-        || !new RegExp(`^sector-${event.sector - 1}-[0-3]$`).test(event.biomeKey)
-        || !Number.isFinite(event.remaining) || event.remaining < 0 || event.remaining > 480
-        || typeof event.discovered !== 'boolean' || typeof event.active !== 'boolean'
-        || (event.active && !event.discovered)
-        || !Number.isInteger(event.step) || event.step < 0 || event.step > (event.type === 'wreck' ? 3 : event.type === 'convoy' ? 2 : 0)
-        || !Number.isInteger(event.wave) || event.wave < 0 || event.wave > 3
-        || typeof event.waveStarted !== 'boolean' || !Array.isArray(event.queue) || event.queue.length > 16
-        || (event.queue.length > 0 && !event.waveStarted)
-        || event.queue.some(variant => !Number.isInteger(variant) || variant < (event.type === 'breach' ? -2 : 0) || variant > 3)
-        || !Number.isFinite(event.delay) || event.delay < 0 || event.delay > 3
-        || !Number.isFinite(event.defenseLeft) || event.defenseLeft < 0 || event.defenseLeft > worldEventTypes[event.type].defense
-        || !Number.isSafeInteger(event.spawnSerial) || event.spawnSerial < 0
-        || !Object.hasOwn(ammoCatalog, event.ammoType)
-        || (!event.active && (event.step || event.wave || event.waveStarted || event.queue.length))) {
-      throw new Error('Invalid world event encounter');
-    }
-    ids.add(event.id);
-  }
-  if (state.events.filter(event => event.active).length > 1) throw new Error('Multiple active world events');
-  const active = activeWorldEvent(run);
-  const world = run.epilogue.dungeon?.world ?? run;
-  for (const entity of [...world.enemies, ...world.portals]) {
-    if (entity?.worldEventId !== undefined && entity.worldEventId !== active?.id) throw new Error('Orphaned world event entity');
-  }
+  validateEventState(run, {
+    ammoTypes: new Set(Object.keys(ammoCatalog)), beaconRegionRadius, mapRadius, getBiomeSector
+  });
 }
 function worldEventEnemies(event) {
-  return game.enemies.filter(enemy => enemy.worldEventId === event.id && enemy.hp > 0 && !enemy.defeated);
+  return eventEnemies(event, game.enemies);
 }
 function removeWorldEvent(event) {
-  game.worldEvents.events = game.worldEvents.events.filter(candidate => candidate !== event);
+  if (game.worldEvents.events.includes(event)) removeEvent(game.worldEvents, event);
   game.enemies = game.enemies.filter(enemy => enemy.worldEventId !== event.id);
   game.portals = game.portals.filter(portal => portal.worldEventId !== event.id);
   game.projectiles = game.projectiles.filter(projectile => projectile.followTarget?.worldEventId !== event.id);
@@ -1330,40 +853,19 @@ function abandonWorldEvent() {
   if (!event || game.epilogue.dungeon) return;
   removeWorldEvent(event);
   epilogueNotice('WORLD EVENT ABANDONED // NO COMPLETION REWARD');
-  renderWorldEventHud();
 }
 function worldEventReward(event) {
-  const tier = Math.floor((event.sector - 1) / 2);
-  const half = [3, 5, 7][tier];
-  const resources = event.type === 'breach' ? { crystal: half, steel: half }
-    : event.type === 'distress' ? { fiber: half, iron: half }
-    : event.type === 'wreck' ? { steel: half, fuel: half }
-    : event.type === 'horde' ? { iron: half, fuel: half } : { fuel: half };
-  return { salvage: [35, 65, 100][tier], resources,
-    ...(event.type === 'convoy' ? { ammo: { [event.ammoType]: tier + 2 } } : {}) };
+  return eventReward(event);
 }
 function completeWorldEvent(event) {
-  if (!game.worldEvents.events.includes(event) || !event.active || game.health <= 0) return;
+  if (game.health <= 0 || !finishEvent(game.worldEvents, event)) return;
   removeWorldEvent(event);
-  game.worldEvents.completed[event.type] = (game.worldEvents.completed[event.type] || 0) + 1;
   const reward = worldEventReward(event);
   rewardQuest({ reward });
   updateInventoryUI();
   updateAmmoUI();
   epilogueNotice(`${worldEventTypes[event.type].name} COMPLETE // +${reward.salvage} SALVAGE`);
   gameLog('INFO', `World event completed: ${worldEventTypes[event.type].name}`);
-}
-function queueWorldEventWave(event) {
-  const tier = Math.floor((event.sector - 1) / 2);
-  if (event.type === 'breach') event.queue = event.wave === 0 ? [-1, -1, -1, 0, 1, 0] : [-2, 1, 1];
-  else {
-    const count = event.type === 'horde' ? 6 + tier * 2 : 3 + event.wave + tier;
-    event.queue = Array.from({ length: count }, (_, index) =>
-      event.type === 'horde' && index === 0 ? 3 : event.wave === 2 && index === 0 ? 2 : index % 2);
-  }
-  event.waveStarted = true;
-  event.delay = 1.5;
-  epilogueWarning(180);
 }
 function spawnWorldEventEnemy(event, variant) {
   if (game.enemies.filter(enemy => enemy.hp > 0 && !enemy.defeated).length >= overworldEnemyLimit()) return false;
@@ -1401,96 +903,60 @@ function spawnWorldEventEnemy(event, variant) {
   return false;
 }
 function worldEventControl(event) {
-  if (!event.active) return { x: event.x, y: event.y, label: event.type === 'horde' ? 'INTERCEPT HORDE' : 'START EVENT' };
-  if (event.waveStarted) return null;
-  if (event.type === 'wreck' && event.step < 3) {
-    return { x: event.x + (event.step - 1) * 110, y: event.y, label: `OPEN CARGO LOCK ${event.step + 1} / 3` };
-  }
-  if (event.type === 'convoy' && event.step < 2) {
-    return { x: event.x + (event.step ? 100 : -100), y: event.y, label: `REPAIR COMPONENT ${event.step + 1} / 2 // PARTS ON SITE` };
-  }
-  return null;
+  return eventControl(event);
 }
 function interactWorldEvent() {
   if (game.epilogue.dungeon) return false;
-  const event = game.worldEvents.events.find(candidate => {
-    const control = worldEventControl(candidate);
-    return candidate.discovered && control && Math.hypot(game.player.x - control.x, game.player.y - control.y) <= stationInteractionRadius;
+  const ammo = weaponCatalog[game.weapon].ammo;
+  const result = interactEventState(game.worldEvents, {
+    player: game.player, interactionRadius: stationInteractionRadius,
+    busy: Boolean(activeWorldEvent() || game.campaign.active?.defending || game.campaign.active?.scan > 0),
+    ammoType: ammo && ammoCatalog[ammo] ? ammo : 'pistolAmmo'
   });
-  if (!event) return false;
-  if (!event.active) {
-    if (activeWorldEvent() || game.campaign.active?.defending || game.campaign.active?.scan > 0) {
-      epilogueNotice('FINISH OR ABANDON THE CURRENT ENCOUNTER FIRST');
-      return true;
-    }
-    event.active = true;
-    const ammo = weaponCatalog[game.weapon].ammo;
-    event.ammoType = ammo && ammoCatalog[ammo] ? ammo : 'pistolAmmo';
-    if (!['wreck', 'convoy'].includes(event.type)) queueWorldEventWave(event);
-    epilogueNotice(`${worldEventTypes[event.type].name} STARTED // LEAVE THE AREA TO ABANDON`);
-  } else {
-    event.step++;
-    if (event.type === 'wreck' || event.step === 2) queueWorldEventWave(event);
+  if (!result.handled) return false;
+  if (result.blocked) epilogueNotice('FINISH OR ABANDON THE CURRENT ENCOUNTER FIRST');
+  else if (result.started) {
+    if (!['wreck', 'convoy'].includes(result.event.type)) epilogueWarning(180);
+    epilogueNotice(`${worldEventTypes[result.event.type].name} STARTED // LEAVE THE AREA TO ABANDON`);
+  } else if (result.stepped && (result.event.type === 'wreck' || result.event.step === 2)) {
+    epilogueWarning(180);
   }
   renderWorldEventHud();
   return true;
 }
 function updateWorldEvents(dt) {
   if (!game.active || game.paused || mapOpen || game.managerMode || game.epilogue.dungeon) return;
-  if (game.campaign.active?.defending || game.campaign.active?.scan > 0) {
-    if (activeWorldEvent()) abandonWorldEvent();
-    return;
-  }
   const state = game.worldEvents;
-  state.timer = Math.max(0, state.timer - dt);
-  for (const event of [...state.events]) {
-    if (event.active && Math.hypot(game.player.x - event.x, game.player.y - event.y) > worldEventRadius) {
-      abandonWorldEvent();
-      continue;
-    }
-    if (!event.active) {
-      event.remaining = Math.max(0, event.remaining - dt);
-      if (!event.remaining) {
-        removeWorldEvent(event);
-        if (event.discovered) gameLog('INFO', `World event expired: ${worldEventTypes[event.type].name}`);
-        continue;
-      }
-      if (event.type === 'horde') {
-        event.roamTime += dt;
-        event.x = event.originX + Math.sin(event.roamTime * .15) * 120;
-        event.y = event.originY + (Math.cos(event.roamTime * .15) - 1) * 60;
-      }
-    }
-    if (!event.discovered && Math.hypot(game.player.x - event.x, game.player.y - event.y) <= 650) {
-      event.discovered = true;
-      if (!state.seen.includes(event.type)) state.seen.push(event.type);
-      gameLog('INFO', `World event discovered: ${worldEventTypes[event.type].name}`);
-    }
-    if (!event.active) continue;
-    if (worldEventTypes[event.type].defense && (event.type !== 'convoy' || event.step === 2)) {
-      event.defenseLeft = Math.max(0, event.defenseLeft - dt);
-    }
-    if (event.waveStarted) {
-      event.delay = Math.max(0, event.delay - dt);
-      if (event.delay > 0) continue;
-      while (event.queue.length && spawnWorldEventEnemy(event, event.queue[0])) event.queue.shift();
-      if (event.queue.length || worldEventEnemies(event).length) continue;
-      event.waveStarted = false;
-      event.wave++;
-    }
-    if (['distress', 'convoy'].includes(event.type)) {
-      if (event.type === 'convoy' && event.step < 2) continue;
-      const duration = worldEventTypes[event.type].defense;
-      if (event.wave < 3 && event.defenseLeft <= duration * (1 - event.wave / 3)) queueWorldEventWave(event);
-      else if (event.wave === 3 && !event.defenseLeft) completeWorldEvent(event);
-    } else if (event.type === 'breach') {
-      if (event.wave === 1) queueWorldEventWave(event);
-      else if (event.wave === 2) completeWorldEvent(event);
-    } else if ((event.type === 'wreck' && event.wave === 3) || (event.type === 'horde' && event.wave === 1)) completeWorldEvent(event);
+  const result = advanceEventState(state, dt, {
+    player: game.player,
+    campaignBusy: Boolean(game.campaign.active?.defending || game.campaign.active?.scan > 0),
+    eventRadius: worldEventRadius,
+    getEnemyCount: event => worldEventEnemies(event).length,
+    spawnEnemy: spawnWorldEventEnemy,
+    generateEvent: generateWorldEvent,
+    random: Math.random,
+    canComplete: () => game.health > 0
+  });
+  for (const event of result.abandoned) {
+    removeWorldEvent(event);
+    epilogueNotice('WORLD EVENT ABANDONED // NO COMPLETION REWARD');
   }
-  if (state.timer <= 0 && state.events.length < 2) {
-    if (generateWorldEvent()) state.timer = 360 + Math.random() * 180;
-    else state.timer = 30;
+  for (const event of result.expired) {
+    removeWorldEvent(event);
+    if (event.discovered) gameLog('INFO', `World event expired: ${worldEventTypes[event.type].name}`);
+  }
+  for (const event of result.discovered) {
+    gameLog('INFO', `World event discovered: ${worldEventTypes[event.type].name}`);
+  }
+  for (const event of result.queued) epilogueWarning(180);
+  for (const event of result.completed) {
+    removeWorldEvent(event);
+    const reward = worldEventReward(event);
+    rewardQuest({ reward });
+    updateInventoryUI();
+    updateAmmoUI();
+    epilogueNotice(`${worldEventTypes[event.type].name} COMPLETE // +${reward.salvage} SALVAGE`);
+    gameLog('INFO', `World event completed: ${worldEventTypes[event.type].name}`);
   }
   renderWorldEventHud();
 }
@@ -1510,66 +976,17 @@ function renderWorldEventHud() {
     : `${event.defenseLeft > 0 ? `DEFEND ${Math.ceil(event.defenseLeft)}s // ` : ''}${remaining} HOSTILES // WAVE ${Math.min(3, event.wave + 1)}`;
   worldEventStatus.textContent = `${worldEventTypes[event.type].name} // SECTOR ${event.sector} // ${objective}`;
 }
-function journalEnemyId(enemy) {
-  if (enemy.voidStalker) return 'void-stalker';
-  if (enemy.foreman) return 'foreman';
-  if (enemy.voidWorm) return 'void-worm';
-  if (enemy.voidWalker) return 'void-walker';
-  if (enemy.wraithGuard) return 'wraith-guard';
-  if (enemy.wraithPest) return 'wraith-pest';
-  if (enemy.nebulaMissile) return 'nebula-missile';
-  const variant = enemyVariants.findIndex(entry => entry.name === enemy.variant);
-  if (enemy.family === 'CONTINUITY SENTINEL' && variant >= 0 && variant < 4) return `sentinel-${variant}`;
-  if (Number.isInteger(enemy.familyIndex) && enemy.familyIndex >= 0 && enemy.familyIndex < 24 && variant >= 0) {
-    return `family-${enemy.familyIndex}-${variant}`;
-  }
-  return null;
-}
 function recordJournalEnemy(enemy, run = game) {
-  const id = journalEnemyId(enemy);
-  if (!id) return null;
-  return run.journal.enemies[id] ??= { kills: 0 };
+  return window.FTHJournal.recordJournalEnemy(enemy, run);
 }
 function recordJournalDiscovery(id, run = game) {
-  if (!run.journal.discoveries.includes(id)) run.journal.discoveries.push(id);
+  return window.FTHJournal.recordJournalDiscovery(id, run);
 }
 function syncJournalDiscoveries(run = game) {
-  const state = run.epilogue;
-  if (state.portalFound) recordJournalDiscovery('portal', run);
-  if (state.dungeon) {
-    recordJournalDiscovery('facility', run);
-    for (const id of [state.dungeon.room, state.dungeon.checkpoint, ...state.dungeon.cleared]) {
-      recordJournalDiscovery(`room-${id}`, run);
-    }
-  }
-  if (state.firstClear || state.loot.length) recordJournalDiscovery('facility', run);
+  return window.FTHJournal.syncJournalDiscoveries(run);
 }
 function restoreJournal(run, parsed) {
-  if (Object.hasOwn(parsed, 'journal')) {
-    const journal = parsed.journal;
-    if (!journal || journal.version !== 1 || !journal.enemies || typeof journal.enemies !== 'object'
-        || Object.getPrototypeOf(journal.enemies) !== Object.prototype
-        || Array.isArray(journal.enemies) || !Array.isArray(journal.discoveries)
-        || journal.discoveries.some(id => !['storm', 'rift', 'portal', 'facility'].includes(id)
-          && !(typeof id === 'string' && id.startsWith('room-') && Object.hasOwn(dungeonRooms, id.slice(5))))
-        || Object.entries(journal.enemies).some(([id, entry]) => !Object.hasOwn(journalEnemyCatalog, id)
-          || !entry || !Number.isSafeInteger(entry.kills) || entry.kills < 0
-          || (entry.legacyVictory !== undefined && typeof entry.legacyVictory !== 'boolean'))) {
-      throw new Error('Invalid discovery journal data');
-    }
-    run.journal = {
-      version: 1,
-      enemies: Object.fromEntries(Object.entries(journal.enemies).map(([id, entry]) => [id, {
-        kills: entry.kills, ...(entry.legacyVictory ? { legacyVictory: true } : {})
-      }])),
-      discoveries: [...new Set(journal.discoveries)]
-    };
-  } else {
-    run.journal = { version: 1, enemies: {}, discoveries: [] };
-    if (run.epilogue.guardianCleared) run.journal.enemies['void-stalker'] = { kills: 0, legacyVictory: true };
-    if (run.epilogue.firstClear) run.journal.enemies.foreman = { kills: 0, legacyVictory: true };
-  }
-  syncJournalDiscoveries(run);
+  return window.FTHJournal.restoreJournal(run, parsed, dungeonRooms);
 }
 function isJournalVisible(entity) {
   const radius = entity.r ?? entity.radius ?? 0;
@@ -1682,179 +1099,28 @@ function closeJournal() {
 }
 function refreshQuestOffers() {
   if (!game.questState) game.questState = freshGame().questState;
-  const state = game.questState;
-  questTemplates.forEach((template, index) => {
-    if (template.npcId === 'armorer') return;
-    if (state.completed.includes(template.id)
-      || state.completed.some(id => typeof id === 'string' && id.startsWith(`${template.id}-`))) return;
-    if (!state.available.some(quest => quest.templateId === template.id)) {
-      state.available.push(createQuestFromTemplate(template, index));
-    }
-  });
-  if (!state.available.some(quest => quest.npcId === 'armorer')
-      && !state.active.some(quest => quest.npcId === 'armorer')) {
-    state.available.push(createArmorerContract(state.armorerContractTier ?? state.armorerContractsCompleted));
-  }
-  bountyTemplates.forEach((template, index) => {
-    if (!state.bounties.some(quest => quest.templateId === template.id)) {
-      const active = state.active.find(quest => quest.templateId === template.id);
-      state.bounties.push(active ? { ...active } : createQuestFromTemplate(template, index, true));
-    }
-  });
+  return window.FTHQuestModel.populateQuestOffers(game.questState);
 }
 function ensureQuestState() {
   refreshQuestOffers();
 }
-function normalizeSavedQuest(quest, collectionKind) {
-  if (!quest || typeof quest !== 'object' || Array.isArray(quest) || typeof quest.id !== 'string' || !quest.id) return null;
-  const template = [...questTemplates, ...bountyTemplates].find(candidate =>
-    quest.templateId ? candidate.id === quest.templateId : quest.id.startsWith(`${candidate.id}-`));
-  if (!template) return null;
-  const isBountyTemplate = bountyTemplates.includes(template);
-  const kind = quest.kind || (quest.npcId === 'armorer' ? 'armorer' : isBountyTemplate ? 'bounty' : 'story');
-  if (!['story', 'bounty', 'armorer'].includes(kind)) return null;
-  if ((kind === 'bounty') !== (isBountyTemplate || quest.bounty === true)) return null;
-  if (!Number.isSafeInteger(quest.amount) || quest.amount <= 0) return null;
-  if (!Number.isFinite(quest.progress) || quest.progress < 0) return null;
-  if (quest.baseline !== undefined && (!Number.isFinite(quest.baseline) || quest.baseline < 0)) return null;
-  if (quest.timeLimit !== null && quest.timeLimit !== undefined
-      && (!Number.isFinite(quest.timeLimit) || quest.timeLimit <= 0)) return null;
-  if (quest.remainingSeconds !== undefined
-      && (!Number.isFinite(quest.remainingSeconds) || quest.remainingSeconds < 0)) return null;
-  if (quest.level !== undefined && (!Number.isSafeInteger(quest.level) || quest.level < 0)) return null;
-  const npcId = kind === 'bounty' ? null : template.npcId || quest.npcId || null;
-  if (kind !== 'bounty' && npcId !== quest.npcId && quest.npcId !== undefined) return null;
-  const plainReward = value => value && typeof value === 'object' && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
-  if (quest.reward !== undefined && quest.reward !== null && !plainReward(quest.reward)) return null;
-  const normalized = {
-    ...quest,
-    id: quest.id,
-    templateId: template.id,
-    kind,
-    level: Number.isSafeInteger(quest.level) ? quest.level : 0,
-    npcId,
-    amount: quest.amount,
-    progress: Math.min(quest.amount, quest.progress),
-    reward: quest.reward && typeof quest.reward === 'object' ? quest.reward : template.reward,
-    accepted: collectionKind === 'active' ? quest.accepted === true : false,
-    bounty: kind === 'bounty'
-  };
-  if (collectionKind === 'active') {
-    normalized.progress = Math.min(normalized.amount, normalized.progress);
-  }
-  if (normalized.timeLimit) normalized.remainingSeconds = Math.max(0, Number.isFinite(normalized.remainingSeconds)
-    ? normalized.remainingSeconds
-    : normalized.timeLimit);
-  delete normalized.expiresAt;
-  return normalized;
-}
 function normalizeQuestState(state, defaults) {
-  if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('Save has invalid quest state');
-  const counterKeys = ['kills', 'collected', 'sectors', 'relics', 'travel', 'survived', 'heals', 'repairs', 'beaconRepairs'];
-  const counters = { ...defaults.counters };
-  counterKeys.forEach(key => {
-    const value = state.counters?.[key];
-    if (value === undefined) return;
-    if (!Number.isFinite(value) || value < 0) throw new Error('Save has invalid quest counters');
-    counters[key] = value;
-  });
-  const normalizeCollection = (items, kind) => (Array.isArray(items) ? items : [])
-    .map(quest => normalizeSavedQuest(quest, kind))
-    .filter((quest, index, quests) => quest
-      && quests.findIndex(candidate => candidate?.id === quest.id) === index);
-  const completedTemplates = new Set((Array.isArray(state.completed) ? state.completed : [])
-    .filter(id => typeof id === 'string')
-    .map(id => {
-      const template = [...questTemplates, ...bountyTemplates].find(candidate =>
-        id === candidate.id || id.startsWith(`${candidate.id}-`));
-      return template?.id;
-    })
-    .filter(Boolean));
-  const armorerContractsCompleted = Number.isSafeInteger(state.armorerContractsCompleted) && state.armorerContractsCompleted >= 0
-    ? state.armorerContractsCompleted
-    : Array.isArray(state.completed)
-      ? state.completed.filter(id => typeof id === 'string' && id.startsWith('hold-the-line-')).length
-      : 0;
-  const armorerContractTier = Number.isSafeInteger(state.armorerContractTier) && state.armorerContractTier >= 0
-    ? state.armorerContractTier
-    : armorerContractsCompleted;
-  return {
-    active: normalizeCollection(state.active, 'active'),
-    completed: [...completedTemplates],
-    available: normalizeCollection(state.available, 'available'),
-    bounties: normalizeCollection(state.bounties, 'bounty'),
-    armorerContractsCompleted,
-    armorerContractTier,
-    tickTimer: Number.isFinite(state.tickTimer) && state.tickTimer >= 0 ? state.tickTimer : 0,
-    counters
-  };
+  return window.FTHQuestModel.normalizeQuestState(state, defaults);
 }
 function migrateCampaign(run) {
-  const { completed, counters } = run.questState;
-  const beacon = run.beaconStations.find(station => station.repaired);
-  run.campaign.beaconId = beacon?.id ?? null;
-  run.campaign.completed = campaignMissions.filter(mission => {
-    // A repaired station is required for subsequent missions even on very old saves.
-    if (mission.type === 'beacon') return Boolean(beacon);
-    if (mission.type === 'survey' && campaignSurveyCount(run) >= 3) return true;
-    if (mission.id === 'field-kit' && run.placedStations.length > 0) return true;
-    if (mission.type === 'count' && counters[mission.counter] >= mission.amount) return true;
-    return mission.legacy && completed.some(id => id === mission.legacy
-      || (typeof id === 'string' && id.startsWith(`${mission.legacy}-story-`)));
-  }).map(mission => mission.id);
+  return window.FTHCampaign.migrateCampaign(run);
 }
 function validateCampaign(run) {
-  const { completed, active, beaconId } = run.campaign;
-  const knownIds = new Set(campaignMissions.map(mission => mission.id));
-  if (!Array.isArray(completed) || completed.some(id => !knownIds.has(id)) || new Set(completed).size !== completed.length
-      || (beaconId !== null && !run.beaconStations.some(station => station.id === beaconId))) {
-    throw new Error('Save has invalid campaign milestones');
-  }
-  if (active === null) return;
-  const mission = campaignMissions.find(entry => !completed.includes(entry.id));
-  if (!active || active.id !== mission?.id || !Number.isFinite(active.baseline)
-      || !Number.isInteger(active.site) || active.site < 0 || active.site > (mission.sites?.length ?? 1)
-      || !Number.isInteger(active.wave) || active.wave < 0 || active.wave > (mission.waves?.length ?? 0)
-      || !Number.isFinite(active.scan) || active.scan < 0 || !Number.isFinite(active.delay) || active.delay < 0
-      || typeof active.defending !== 'boolean' || typeof active.waveStarted !== 'boolean'
-      || (active.scan > 0 && (mission.type !== 'sites' || active.site >= (mission.sites?.length ?? 1)))
-      || (active.defending && (mission.type !== 'defense' || active.wave === mission.waves.length))) {
-    throw new Error('Save has invalid active campaign progress');
-  }
+  return window.FTHCampaign.validateCampaign(run);
 }
-function campaignSurveyCount(run = game) {
-  return [...run.discovered].filter(key => /^sector-[0-5]-[0-3]$/.test(key)).length;
-}
-function currentCampaignMission() {
-  return campaignMissions.find(mission => !game.campaign.completed.includes(mission.id));
-}
-function campaignBeacon(mission) {
-  const stations = game.beaconStations;
-  const assigned = stations.find(station => station.id === game.campaign.beaconId);
-  const repaired = stations.find(station => station.repaired);
-  return assigned?.repaired ? assigned : repaired || (mission?.type === 'beacon' ? assigned || stations[0] : null);
-}
+function campaignSurveyCount(run = game) { return window.FTHCampaign.campaignSurveyCount(run); }
+function currentCampaignMission() { return window.FTHCampaign.currentCampaignMission(game); }
+function campaignBeacon(mission) { return window.FTHCampaign.campaignBeacon(game, mission); }
 function campaignReady(mission) {
-  const active = game.campaign.active;
-  if (!mission || active?.id !== mission.id) return false;
-  if (mission.type === 'count') return game.questState.counters[mission.counter] - active.baseline >= mission.amount;
-  if (mission.type === 'survey') return campaignSurveyCount() >= 3;
-  if (mission.type === 'beacon') return Boolean(campaignBeacon(mission)?.repaired);
-  if (mission.type === 'sites') return active.site >= (mission.sites?.length ?? 1);
-  if (mission.type === 'defense') return active.wave >= mission.waves.length;
-  return mission.type === 'talk';
+  return window.FTHCampaign.campaignReady(game, mission);
 }
 function campaignFieldTarget(mission = currentCampaignMission()) {
-  const active = game.campaign.active;
-  if (!mission || active?.id !== mission.id || campaignReady(mission)) return null;
-  if (mission.sites) return mission.sites[active.site];
-  if (mission.type === 'beacon' || mission.type === 'defense' || mission.beaconSite) {
-    const station = campaignBeacon(mission);
-    if (!station) return null;
-    return { x: station.x, y: station.y, radius: 32, ...(mission.beaconSite || { label: mission.type === 'defense' ? 'Beacon defense console' : 'Beacon repair console' }) };
-  }
-  return null;
+  return window.FTHCampaign.campaignFieldTarget(game, mission);
 }
 function campaignTargetDistance(target) {
   return Math.hypot(game.player.x - target.x, game.player.y - target.y);
@@ -2010,37 +1276,14 @@ function getSanctuaryNpcPositionById(id, time = game.elapsedTime) {
   return index >= 0 ? getSanctuaryNpcPositions(time)[index] : null;
 }
 function questNpcById(id) { return getSanctuaryNpcDefinition(id); }
-const questCounterKeys = { kill: 'kills', collect: 'collected', explore: 'sectors', survive: 'survived', travel: 'travel', relic: 'relics', heal: 'heals', repair: 'repairs', repairBeacon: 'beaconRepairs' };
-function questObjectiveTotal(quest, state = game.questState) {
-  return state.counters[questCounterKeys[quest.type]] || 0;
-}
-function questObjectiveProgress(quest) {
-  return Math.max(0, questObjectiveTotal(quest) - quest.baseline);
-}
 function updateQuestProgress(type, amount = 1) {
   refreshQuestOffers();
-  const counters = game.questState.counters;
-  if (type === 'kill') counters.kills += amount;
-  if (type === 'collect') counters.collected += amount;
-  if (type === 'explore') counters.sectors += amount;
-  if (type === 'survive') counters.survived += amount;
-  if (type === 'travel') counters.travel += amount;
-  if (type === 'relic') counters.relics += amount;
-  if (type === 'heal') counters.heals += amount;
-  if (type === 'repair') counters.repairs += amount;
-  if (type === 'repairBeacon') counters.beaconRepairs += amount;
-  game.questState.active.forEach(quest => {
-    quest.progress = Math.min(quest.amount, questObjectiveProgress(quest));
-  });
+  window.FTHQuestModel.advanceQuestCounter(game.questState, type, amount);
   renderQuestHud();
 }
 function expireTimedQuests(dt) {
-  game.questState.active.forEach(quest => {
-    if (quest.timeLimit) quest.remainingSeconds = Math.max(0, quest.remainingSeconds - dt);
-  });
-  const expired = game.questState.active.filter(quest => quest.timeLimit && quest.remainingSeconds <= 0);
+  const expired = window.FTHQuestModel.advanceQuestTimers(game.questState, dt);
   if (!expired.length) return;
-  game.questState.active = game.questState.active.filter(quest => !expired.includes(quest));
   expired.forEach(quest => {
     gameLog('INFO', `Quest expired: ${quest.title}`);
   });
@@ -2060,19 +1303,25 @@ function showQuestMessage(message) {
   }
   feedback.textContent = message;
 }
-function acceptQuest(id) {
+function isQuestDialogAtSource(sourceId) {
+  if (!sourceId || !game.active || game.paused || mapOpen || game.managerMode || game.epilogue.dungeon
+      || questDialog.hidden || questDialog.dataset.sourceId !== sourceId || getNearbyQuestSource() !== sourceId) {
+    showQuestMessage('RETURN TO THE CONTACT TO COMPLETE THIS TRANSACTION');
+    return false;
+  }
+  return true;
+}
+function acceptQuest(id, sourceId = null) {
   refreshQuestOffers();
+  const offered = [...game.questState.available, ...game.questState.bounties].find(quest => quest.id === id);
+  if (sourceId && (!offered || (offered.bounty ? 'bountyBoard' : offered.npcId) !== sourceId
+      || !isQuestDialogAtSource(sourceId))) return;
   if (activeQuestCount() >= 3) {
     showQuestMessage('QUEST CAPACITY FULL // COMPLETE OR ABANDON AN ACTIVE QUEST');
     return;
   }
-  const offered = [...game.questState.available, ...game.questState.bounties].find(candidate => candidate.id === id);
-  if (!offered || game.questState.active.some(candidate => candidate.id === id)) return;
-  if (offered.prerequisite && !game.questState.completed.includes(offered.prerequisite)) return;
-  const quest = { ...offered, accepted: true, progress: 0, baseline: questObjectiveTotal(offered) };
-  if (quest.timeLimit) quest.remainingSeconds = quest.timeLimit;
-  delete quest.expiresAt;
-  game.questState.active.push(quest);
+  const quest = window.FTHQuestModel.acceptOfferedQuest(game.questState, id);
+  if (!quest) return;
   renderQuestDialog(questNpcById(quest.npcId)?.id || 'bountyBoard');
   renderQuestHud();
 }
@@ -2088,38 +1337,14 @@ function abandonQuest(id) {
   return true;
 }
 function rewardQuest(quest) {
-  const reward = quest.reward || {};
-  game.salvage += reward.salvage || 0;
-  game.banked += reward.banked || 0;
-  game.relics += reward.relics || 0;
-  game.atlasCrystals += reward.atlasCrystals || 0;
-  Object.entries(reward.resources || {}).forEach(([key, amount]) => { game.vault[key] = (game.vault[key] || 0) + amount; });
-  Object.entries(reward.ammo || {}).forEach(([key, amount]) => { game.ammoReserve[key] = (game.ammoReserve[key] || 0) + amount; });
-  if (reward.medkits) game.stationItems.medkit = Math.min(5, (game.stationItems.medkit || 0) + reward.medkits);
+  return window.FTHQuestModel.grantQuestReward(game, quest);
 }
-function completeQuest(id) {
-  const index = game.questState.active.findIndex(quest => quest.id === id);
-  if (index < 0) return;
-  const quest = game.questState.active[index];
-  if (quest.progress < quest.amount) return;
-  rewardQuest(quest);
-  if (quest.npcId === 'armorer') game.armorerRep += quest.armorerRepReward;
-  game.questState.active.splice(index, 1);
-  game.questState.completed.push(quest.templateId || quest.id);
-  if (quest.kind === 'bounty' || quest.bounty) {
-    const template = bountyTemplates.find(candidate => candidate.id === quest.templateId);
-    const nextIndex = Math.min(9, (Number.isInteger(quest.level) ? quest.level : 0) + 1);
-    game.questState.bounties = game.questState.bounties.filter(candidate => candidate.id !== id);
-    if (template) game.questState.bounties.push(createQuestFromTemplate(template, nextIndex, true));
-  } else {
-    game.questState.available = game.questState.available.filter(candidate => candidate.id !== id);
-    if (quest.npcId === 'armorer') {
-      game.questState.armorerContractsCompleted++;
-      game.questState.armorerContractTier = (game.questState.armorerContractTier ?? game.questState.armorerContractsCompleted - 1) + 1;
-      game.questState.available.push(createArmorerContract(game.questState.armorerContractTier));
-    }
-  }
-  refreshQuestOffers();
+function completeQuest(id, sourceId = null) {
+  const active = game.questState.active.find(quest => quest.id === id);
+  if (sourceId && (!active || (active.bounty ? 'bountyBoard' : active.npcId) !== sourceId
+      || !isQuestDialogAtSource(sourceId))) return;
+  const quest = window.FTHQuestModel.turnInQuest(game, id);
+  if (!quest) return;
   writeLegacyValue('horde-vault', JSON.stringify(game.vault));
   writeLegacyValue('horde-relics', game.relics);
   writeLegacyValue('horde-atlas-crystals', game.atlasCrystals);
@@ -2236,14 +1461,7 @@ function clearControlInput() {
   heldKeyboardActions.clear();
   pointer.down = false;
   game.radBeamActive = false;
-  touchInput.joystickPointer = null;
-  touchInput.aimPointer = null;
-  touchInput.dx = 0;
-  touchInput.dy = 0;
-  touchInput.aimX = 0;
-  touchInput.aimY = 0;
-  if (joystickThumb) joystickThumb.style.transform = 'translate(0, 0)';
-  if (aimJoystickThumb) aimJoystickThumb.style.transform = 'translate(0, 0)';
+  touchControls.clear();
 }
 function applyDeviceMode(mode) {
   deviceMode = mode === 'mobile' ? 'mobile' : 'pc';
@@ -2290,44 +1508,6 @@ async function requestMobileFullscreen() {
     status.hidden = false;
     gameLog('WARN', 'Could not enter mobile fullscreen', error.message);
   }
-}
-function updateTouchJoystick(event) {
-  if (touchInput.joystickPointer !== event.pointerId) return;
-  const rect = joystickElement.getBoundingClientRect();
-  const centerX = rect.left + rect.width / 2;
-  const centerY = rect.top + rect.height / 2;
-  let dx = event.clientX - centerX;
-  let dy = event.clientY - centerY;
-  const radius = Math.max(24, rect.width * .38);
-  const distance = Math.hypot(dx, dy);
-  if (distance > radius) {
-    dx = dx / distance * radius;
-    dy = dy / distance * radius;
-  }
-  const deadZone = radius * .18;
-  const magnitude = Math.hypot(dx, dy);
-  touchInput.dx = magnitude > deadZone ? dx / radius : 0;
-  touchInput.dy = magnitude > deadZone ? dy / radius : 0;
-  if (joystickThumb) joystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
-}
-function updateTouchAim(event) {
-  if (touchInput.aimPointer !== event.pointerId) return;
-  const rect = aimJoystickElement.getBoundingClientRect();
-  const centerX = rect.left + rect.width / 2;
-  const centerY = rect.top + rect.height / 2;
-  let dx = event.clientX - centerX;
-  let dy = event.clientY - centerY;
-  const radius = Math.max(24, rect.width * .38);
-  const distance = Math.hypot(dx, dy);
-  if (distance > radius) {
-    dx = dx / distance * radius;
-    dy = dy / distance * radius;
-  }
-  const deadZone = radius * .18;
-  const magnitude = Math.hypot(dx, dy);
-  touchInput.aimX = magnitude > deadZone ? dx / radius : 0;
-  touchInput.aimY = magnitude > deadZone ? dy / radius : 0;
-  if (aimJoystickThumb) aimJoystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
 }
 function applyDisplaySettings() {
   gameShell.style.setProperty('--crosshair-color', settings.crosshairColor);
@@ -2522,9 +1702,9 @@ questDialog?.addEventListener('click', event => {
   if (!target) return;
   if (target.dataset.campaignAccept) acceptCampaign(target.dataset.campaignAccept);
   if (target.dataset.campaignComplete) completeCampaign(target.dataset.campaignComplete);
-  if (target.dataset.questAccept) acceptQuest(target.dataset.questAccept);
-  if (target.dataset.questComplete) completeQuest(target.dataset.questComplete);
-  if (target.dataset.buyBlueprint) buyBlueprint(target.dataset.buyBlueprint);
+  if (target.dataset.questAccept) acceptQuest(target.dataset.questAccept, questDialog.dataset.sourceId);
+  if (target.dataset.questComplete) completeQuest(target.dataset.questComplete, questDialog.dataset.sourceId);
+  if (target.dataset.buyBlueprint) buyBlueprint(target.dataset.buyBlueprint, questDialog.dataset.sourceId);
   if (target.dataset.sanctuaryUpgrade) upgradeSanctuaryProject(target.dataset.sanctuaryUpgrade);
   if (target.dataset.modWeapon && canUseSanctuaryService('mechanic')) {
     questDialog.dataset.modWeapon = target.dataset.modWeapon;
@@ -2617,38 +1797,6 @@ canvas.addEventListener('mousedown', event => {
     event.preventDefault();
   }
 });
-joystickElement?.addEventListener('pointerdown', event => {
-  if (deviceMode !== 'mobile' || game.paused || mapOpen || !game.active) return;
-  event.preventDefault?.();
-  touchInput.joystickPointer = event.pointerId ?? 1;
-  joystickElement.setPointerCapture?.(touchInput.joystickPointer);
-  updateTouchJoystick({ ...event, pointerId: touchInput.joystickPointer });
-});
-aimJoystickElement?.addEventListener('pointerdown', event => {
-  if (deviceMode !== 'mobile' || game.paused || mapOpen || !game.active) return;
-  event.preventDefault?.();
-  touchInput.aimPointer = event.pointerId ?? 1;
-  aimJoystickElement.setPointerCapture?.(touchInput.aimPointer);
-  updateTouchAim({ ...event, pointerId: touchInput.aimPointer });
-});
-document.querySelector('.touch-actions')?.addEventListener('pointerdown', event => {
-  if (deviceMode !== 'mobile' || game.paused || mapOpen || !game.active) return;
-  const actionButton = event.target.closest('[data-touch-action]');
-  if (!actionButton) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const action = actionButton.dataset.touchAction;
-  if (action === 'pause') togglePause();
-  else handleControlPress(action);
-});
-window.addEventListener('pointermove', event => {
-  if (touchInput.joystickPointer !== null && event.pointerId === touchInput.joystickPointer) {
-    updateTouchJoystick(event);
-  }
-  if (touchInput.aimPointer !== null && event.pointerId === touchInput.aimPointer) {
-    updateTouchAim(event);
-  }
-});
 window.addEventListener('mouseup', event => {
   const action = actionForBinding(`mouse${event.button}`);
   if (action) keys[action] = false;
@@ -2658,20 +1806,6 @@ window.addEventListener('pointerup', event => {
   if (event.pointerType === 'touch') {
     pointer.down = false;
     if (!isFiring()) game.radBeamActive = false;
-  }
-  if (touchInput.aimPointer !== null && (event.pointerId ?? 1) === touchInput.aimPointer) {
-    touchInput.aimPointer = null;
-    touchInput.aimX = 0;
-    touchInput.aimY = 0;
-    if (aimJoystickThumb) aimJoystickThumb.style.transform = 'translate(0, 0)';
-    pointer.down = false;
-    if (!isFiring()) game.radBeamActive = false;
-  }
-  if (touchInput.joystickPointer !== null && (event.pointerId ?? 1) === touchInput.joystickPointer) {
-    touchInput.joystickPointer = null;
-    touchInput.dx = 0;
-    touchInput.dy = 0;
-    if (joystickThumb) joystickThumb.style.transform = 'translate(0, 0)';
   }
   if (game.managerMode && managerDrag) finishManagerDrag(event);
 });
@@ -2759,142 +1893,43 @@ function writeLegacyValue(key, value) {
     gameLog('WARN', `Unable to write legacy storage key ${key}`, error.message);
   }
 }
-function readLocalSaveData() {
-  const empty = { slots: Array(saveSlotCount).fill(null), lastSlot: null, revision: 0 };
-  try {
-    const saved = JSON.parse(readLocalValue(saveSlotsKey) || '[]');
-    const slots = Array.isArray(saved) ? saved : saved.slots;
-    if (!Array.isArray(slots)) throw new Error('Invalid save slot data');
-    const last = Array.isArray(saved) ? readLocalValue(lastSaveSlotKey) : saved.lastSlot;
-    return {
-      slots: empty.slots.map((_, index) => slots[index] || null),
-      lastSlot: last == null ? null : Number(last),
-      revision: Number(saved.revision) || 0
-    };
-  } catch (error) {
-    gameLog('ERROR', 'Unable to read save slots', error.message);
-    return empty;
-  }
-}
-function accessSaveDatabase(change) {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('fight-the-horde-saves', 1);
-    let blocked = false;
-    request.onupgradeneeded = () => request.result.createObjectStore('saves');
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => {
-      blocked = true;
-      reject(new Error('Save database is blocked by another tab'));
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      if (blocked) {
-        db.close();
-        return;
-      }
-      try {
-        const transaction = db.transaction('saves', change ? 'readwrite' : 'readonly');
-        const store = transaction.objectStore('saves');
-        const operation = store.get('slots');
-        let next;
-        let failure;
-        if (change) {
-          operation.onsuccess = () => {
-            try {
-              next = change(operation.result);
-              const expected = JSON.stringify(next);
-              store.put(next, 'slots').onsuccess = () => {
-                const verification = store.get('slots');
-                verification.onsuccess = () => {
-                  if (JSON.stringify(verification.result) !== expected) transaction.abort();
-                };
-              };
-            } catch (error) {
-              failure = error;
-              transaction.abort();
-            }
-          };
-        }
-        transaction.oncomplete = () => {
-          db.close();
-          resolve(change ? next : operation.result);
-        };
-        transaction.onabort = () => {
-          db.close();
-          reject(failure || transaction.error || new Error('Save transaction aborted'));
-        };
-      } catch (error) {
-        db.close();
-        reject(error);
-      }
-    };
-  });
-}
-let saveData = readLocalSaveData();
-function refreshSaveData(fallback, local = readLocalSaveData()) {
-  const latest = fallback && fallback.revision > local.revision ? fallback : local;
-  if (latest.revision >= saveData.revision) saveData = latest;
-  return latest;
-}
-async function syncSaveData() {
-  let fallback;
-  try {
-    if (typeof indexedDB !== 'undefined') fallback = await accessSaveDatabase();
-  } catch (error) {
-    gameLog('WARN', 'Unable to read IndexedDB saves', error.message);
-  }
-  return refreshSaveData(fallback);
-}
+const saveStorage = new window.FTHSaveStorage({
+  slotCount: saveSlotCount,
+  slotsKey: saveSlotsKey,
+  lastSlotKey: lastSaveSlotKey,
+  readLocalValue,
+  getLocalStorageValue: key => localStorage.getItem(key),
+  setLocalValue: (key, value) => localStorage.setItem(key, value),
+  getIndexedDB: () => typeof indexedDB === 'undefined' ? null : indexedDB,
+  getLocks: () => globalThis.navigator?.locks,
+  log: gameLog
+});
+let saveData = saveStorage.data;
 let savesReady = false;
-const saveStorageReady = (async () => {
-  try {
-    await syncSaveData();
-  } finally {
-    savesReady = true;
-  }
-})();
-let saveQueue = saveStorageReady;
+const saveStorageReady = saveStorage.ready.then(data => {
+  saveData = saveStorage.data;
+  return data;
+}).finally(() => { savesReady = true; });
 let salvageDeposit = null;
 let salvageRetryAt = 0;
 let salvageSaveFailed = false;
 let runSaveBaselines = new Map();
 function readSaveSlots() {
-  return saveData.slots;
+  return saveStorage.readSlots();
 }
 function sameSave(a, b) {
   return a === b || Boolean(a && b && a.timestamp === b.timestamp && a.sector === b.sector && a.state === b.state);
 }
+async function syncSaveData() {
+  const latest = await saveStorage.sync();
+  saveData = saveStorage.data;
+  return latest;
+}
 function commitSaveData(change) {
-  const pending = saveQueue.then(async () => {
-    try {
-      const prepare = latest => {
-        if (latest.revision < saveData.revision) throw new Error('Latest saves are unavailable; retry before overwriting them');
-        return { ...change(latest), revision: Math.max(Date.now(), latest.revision + 1) };
-      };
-      const writeDatabase = () => accessSaveDatabase(fallback => prepare(refreshSaveData(fallback)));
-      const locks = globalThis.navigator?.locks;
-      saveData = locks?.request
-        ? await locks.request(saveSlotsKey, async () => {
-          const next = prepare(await syncSaveData());
-          try {
-            const serialized = JSON.stringify(next);
-            localStorage.setItem(saveSlotsKey, serialized);
-            if (localStorage.getItem(saveSlotsKey) !== serialized) throw new Error('Stored save does not match the snapshot');
-            return next;
-          } catch (error) {
-            gameLog('WARN', 'Local save unavailable; trying IndexedDB', error.message);
-            return writeDatabase();
-          }
-        })
-        : await writeDatabase();
-      return true;
-    } catch (error) {
-      gameLog('ERROR', 'Unable to persist saves', error.message);
-      return false;
-    }
+  return saveStorage.commit(change).then(saved => {
+    saveData = saveStorage.data;
+    return saved;
   });
-  saveQueue = pending;
-  return pending;
 }
 function formatSaveTime(timestamp) {
   if (!timestamp) return 'EMPTY SLOT';
@@ -2968,78 +2003,10 @@ async function returnToMainMenu() {
   showMainMenu();
 }
 function serializeGame(overrides = {}) {
-  const objects = [];
-  const references = new Map();
-  function encode(value) {
-    if (value === undefined) return { special: 'undefined' };
-    if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0))) {
-      return { special: Object.is(value, -0) ? '-0' : String(value) };
-    }
-    if (value === null || ['number', 'string', 'boolean'].includes(typeof value)) return value;
-    if (typeof value !== 'object') throw new Error(`Unsupported save value: ${typeof value}`);
-    if (references.has(value)) return { ref: references.get(value) };
-    const ref = objects.length;
-    references.set(value, ref);
-    const type = value instanceof Set ? 'Set' : Array.isArray(value) ? 'Array' : 'Object';
-    const prototype = Object.getPrototypeOf(value);
-    if (type === 'Object' && prototype !== Object.prototype && prototype !== null) {
-      throw new Error('Unsupported object in save state');
-    }
-    const entry = { type, value: null };
-    objects.push(entry);
-    entry.value = type === 'Object'
-      ? Object.fromEntries(Object.entries(value === game ? { ...value, ...overrides } : value)
-        .map(([key, item]) => [key, encode(item)]))
-      : type === 'Set' ? [...value].map(encode)
-        : Array.from({ length: value.length }, (_, index) =>
-          Object.hasOwn(value, index) ? encode(value[index]) : { special: 'hole' });
-    return { ref };
-  }
-  const root = encode(game);
-  return JSON.stringify({ format: 'horde-graph-v2', root, objects });
+  return window.FTHSaveCodec.serialize(game, overrides);
 }
 function deserializeGame(savedState) {
-  const saved = JSON.parse(savedState, (_, value) => value?.__saveType === 'Set' ? new Set(value.values) : value);
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid save state');
-  if (!Object.hasOwn(saved, 'format')) return saved;
-  const version2 = saved.format === 'horde-graph-v2';
-  if (!version2 && saved.format !== 'horde-graph-v1') throw new Error('Unsupported save format');
-  const objects = saved.objects.map(entry => {
-    if (entry.type === 'Set') return new Set();
-    if (entry.type === 'Array') return [];
-    if (entry.type === 'Object') return {};
-    throw new Error('Unsupported saved object type');
-  });
-  function decode(value) {
-    if (!value || typeof value !== 'object') return value;
-    if (version2 && Object.hasOwn(value, 'special')) {
-      switch (value.special) {
-        case 'undefined': return undefined;
-        case 'Infinity': return Infinity;
-        case '-Infinity': return -Infinity;
-        case 'NaN': return NaN;
-        case '-0': return -0;
-        default: throw new Error('Invalid special save value');
-      }
-    }
-    if (!Number.isInteger(value.ref) || !objects[value.ref]) throw new Error('Invalid saved object reference');
-    return objects[value.ref];
-  }
-  saved.objects.forEach((entry, index) => {
-    const target = objects[index];
-    if (entry.type === 'Object') {
-      Object.entries(entry.value).forEach(([key, value]) => {
-        Object.defineProperty(target, key, { value: decode(value), enumerable: true, writable: true, configurable: true });
-      });
-    } else {
-      entry.value.forEach(value => {
-        if (entry.type === 'Set') target.add(decode(value));
-        else if (version2 && value?.special === 'hole') target.length++;
-        else target.push(decode(value));
-      });
-    }
-  });
-  return decode(saved.root);
+  return window.FTHSaveCodec.deserialize(savedState);
 }
 function restoreGame(savedState) {
   const parsed = deserializeGame(savedState);
@@ -3073,11 +2040,6 @@ function restoreGame(savedState) {
       && Number.isFinite(station.x) && Number.isFinite(station.y))
     : [];
   restored.questState = normalizeQuestState(parsed.questState || defaults.questState, defaults.questState);
-  restored.questState.active.forEach(quest => {
-    quest.baseline ??= questObjectiveTotal(quest, restored.questState) - Math.min(quest.amount, quest.progress || 0);
-    if (quest.timeLimit) quest.remainingSeconds ??= quest.timeLimit;
-    delete quest.expiresAt;
-  });
   restored.discovered = restored.discovered instanceof Set ? restored.discovered : new Set(restored.discovered || ['sanctuary']);
   if (!Object.hasOwn(parsed, 'campaign')) migrateCampaign(restored);
   else if (!restored.campaign || typeof restored.campaign !== 'object') throw new Error('Save has invalid campaign data');
@@ -3523,7 +2485,7 @@ document.querySelector('#restart-button').onclick = () => {
 document.querySelectorAll('[data-craft]').forEach(button => button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openCraftDetails(button.dataset.craft); })); ui.craftDetails.addEventListener('click', event => { const closeButton = event.target.closest('[data-close-details]'); if (closeButton) { event.preventDefault(); event.stopPropagation(); ui.craftDetails.hidden = true; ui.craftDetails.innerHTML = ''; return; } const quantityButton = event.target.closest('[data-craft-quantity]'); if (quantityButton) { event.preventDefault(); event.stopPropagation(); openCraftDetails(ui.craftDetails.dataset.recipeKey, Number(quantityButton.dataset.craftQuantity), Number(ui.craftDetails.dataset.weaponSlot || 0)); return; } const craftButton = event.target.closest('[data-craft-confirm]'); if (craftButton) { event.preventDefault(); event.stopPropagation(); craftItem(craftButton.dataset.craftConfirm, Number(ui.craftDetails.dataset.quantity || 1), Number(ui.craftDetails.dataset.weaponSlot || 0)); } });
 ui.weaponBar?.addEventListener('click', event => { const slotButton = event.target.closest('[data-weapon-slot]'); if (!slotButton) return; switchWeapon(Number(slotButton.dataset.weaponSlot)); });
 ui.craftDetails.addEventListener('click', event => { const slotButton = event.target.closest('[data-craft-slot]'); if (!slotButton) return; event.preventDefault(); event.stopPropagation(); openCraftDetails(ui.craftDetails.dataset.recipeKey, Number(ui.craftDetails.dataset.quantity || 1), Number(slotButton.dataset.craftSlot)); });
-function getBiomeSector(distance) { return biomeBoundaries.findIndex(boundary => distance < boundary) === -1 ? sectorRegions.length - 1 : biomeBoundaries.findIndex(boundary => distance < boundary); }
+function getBiomeSector(distance) { return window.FTHBiomes.getBiomeSector(distance); }
 function teleportPlayer(x, y) { game.player.x = x; game.player.y = y; game.camera.x = x; game.camera.y = y; game.biomeKey = null; game.biomeName = null; }
 function start(savedState = null, slot = currentSaveSlot, testRun = false) {
   const loadedRun = savedState ? restoreGame(savedState) : freshGame();
@@ -3557,9 +2519,17 @@ function start(savedState = null, slot = currentSaveSlot, testRun = false) {
     }
   }
   updateInventoryUI();
+  updateAmmoUI();
+  renderWeaponBar();
   renderQuestHud();
   renderWorldEventHud();
   updateStationButtons();
+  const biome = getBiome(game.player.x, game.player.y);
+  game.biomeKey = biome.key;
+  game.biomeName = biome.name;
+  announceBiome(biome);
+  updateBiomeEffects(biome);
+  updateBiomeHazard(biome);
   gameShell.classList.remove('menu-state');
   resize();
   ui.start.classList.add('hidden');
@@ -3770,7 +2740,8 @@ function adminDiagnosticText() {
     `Dungeon: ${dungeon?.room ?? 'outside'} | Checkpoint: ${dungeon?.checkpoint ?? 'none'}`,
     `Boss: ${boss ? `${boss.family} | ${boss.foreman ? `Phase ${boss.phase}: ${boss.moveState}` : boss.huntState} | ${boss.hp.toFixed(1)} HP` : 'none'}`,
     `Health: ${game.health.toFixed(1)} | Weapon: ${weaponCatalog[game.weapon].name} | Ammo: ${getAmmoLabel()} | Invincible: ${adminInvincible ? 'on' : 'off'}`,
-    `Threats: ${game.enemies.filter(enemy => !enemy.defeated).length}`
+    `Threats: ${game.enemies.filter(enemy => !enemy.defeated).length}`,
+    `Frame: ${frameBenchmark.fps.toFixed(1)} FPS // avg ${frameBenchmark.averageFrameMs.toFixed(2)}ms // p95 ${frameBenchmark.p95FrameMs.toFixed(2)}ms`
   ].join('\n');
 }
 function renderAdminPanel(message) {
@@ -3945,28 +2916,7 @@ function getMeleeAttackPose(attack) {
     range: weapon.range
   };
 }
-function pointSegmentDistance(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lengthSquared = dx * dx + dy * dy;
-  const projection = lengthSquared ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lengthSquared)) : 0;
-  return Math.hypot(px - (x1 + projection * dx), py - (y1 + projection * dy));
-}
-function projectileImpactTime(startX, startY, endX, endY, centerX, centerY, radius) {
-  const x = startX - centerX;
-  const y = startY - centerY;
-  const dx = endX - startX;
-  const dy = endY - startY;
-  const c = x * x + y * y - radius * radius;
-  if (c <= 0) return 0;
-  const a = dx * dx + dy * dy;
-  const b = x * dx + y * dy;
-  if (a === 0 || b >= 0) return null;
-  const discriminant = b * b - a * c;
-  if (discriminant < 0) return null;
-  const time = c / (-b + Math.sqrt(discriminant));
-  return time <= 1 ? time : null;
-}
+const { pointSegmentDistance, projectileImpactTime } = window.FTHCollisionGeometry;
 function detonatePlayerBullet(bullet, x, y) {
   for (const enemy of game.enemies.slice()) {
     if (enemy.defeated || enemy.shieldTimer > 0 || Math.hypot(x - enemy.x, y - enemy.y) > bullet.blast) continue;
@@ -4457,23 +3407,7 @@ function restoreEpilogue(run, defaults) {
       || !Array.isArray(state.loot) || state.loot.some(id => !['supplies', 'records'].includes(id))
       || (state.firstClear && (!hasContinuityKey(run) || !state.guardianCleared))) throw new Error('Invalid epilogue progress');
   const dungeon = state.dungeon;
-  if (dungeon !== null) {
-    if (!dungeon || !hasContinuityKey(run) || !state.guardianCleared || !['entry', 'staging'].includes(dungeon.checkpoint)
-        || !dungeon.world || dungeonWorldFields.some(key => !Array.isArray(dungeon.world[key]) && !(key === 'hazardZones' && dungeon.world[key] === null))
-        || !Array.isArray(dungeon.cleared) || dungeon.cleared.some(id => !Object.hasOwn(dungeonRooms, id) || !dungeonRooms[id].enemies)
-        || !Number.isInteger(dungeon.relayStep) || dungeon.relayStep < 0 || dungeon.relayStep > relayOrder.length) throw new Error('Invalid dungeon checkpoint');
-    // Keep saved supplies and health, but discard transient room and combat state.
-    for (const key of dungeonWorldFields) run[key] = defaults[key];
-    dungeon.room = dungeon.checkpoint;
-    dungeon.victory = false;
-    run.player = { x: dungeonOrigin, y: 0, angle: run.player.angle };
-    run.camera = { x: dungeonOrigin, y: 0 };
-    run.meleeAttack = null;
-    run.radBeamActive = false;
-    run.biomeKey = null;
-    run.stationOpen = null;
-    run.activeBeaconStationId = null;
-  }
+  restoreCheckpoint(run, defaults, hasContinuityKey);
   const overworld = dungeon?.world ?? run;
   overworld.enemies = overworld.enemies.filter(Boolean);
   const previous = overworld.enemies.find(enemy => enemy.voidStalker && !enemy.defeated);
@@ -4502,13 +3436,13 @@ function enterDungeon() {
     return;
   }
   const world = Object.fromEntries(dungeonWorldFields.map(key => [key, game[key]]));
-  game.epilogue.dungeon = { world, checkpoint: 'entry', room: 'entry', cleared: [], relayStep: 0, victory: false };
+  game.epilogue.dungeon = createDungeon(world);
   game.stationOpen = null;
   game.activeBeaconStationId = null;
   switchDungeonRoom('entry');
 }
 function leaveDungeon() {
-  const { world } = game.epilogue.dungeon;
+  const world = restoreDungeonWorld(game.epilogue.dungeon);
   clearDungeonCombat();
   Object.assign(game, world);
   game.epilogue.dungeon = null;
@@ -4517,17 +3451,14 @@ function leaveDungeon() {
 function switchDungeonRoom(id, from) {
   clearDungeonCombat();
   const dungeon = game.epilogue.dungeon;
-  const room = dungeonRooms[id];
-  dungeon.room = id;
+  const transition = transitionDungeonRoom(dungeon, id, from);
+  const { room } = transition;
   syncJournalDiscoveries();
-  dungeon.victory = false;
-  if (id === 'entry' || id === 'staging') dungeon.checkpoint = id;
-  const arrival = room.doors.find(([target]) => target === from);
-  teleportPlayer(dungeonOrigin + (arrival?.[1] ?? 0) * .78, (arrival?.[2] ?? 0) * .78);
-  if (id === 'arena') game.enemies.push(createForeman());
-  else if (room.enemies && !dungeon.cleared.includes(id)) {
-    room.enemies.forEach((variant, index) => {
-      const angle = index * Math.PI * 2 / room.enemies.length;
+  teleportPlayer(transition.x, transition.y);
+  if (transition.spawnBoss) game.enemies.push(createForeman());
+  else if (transition.spawnVariants.length) {
+    transition.spawnVariants.forEach((variant, index) => {
+      const angle = index * Math.PI * 2 / transition.spawnVariants.length;
       const x = dungeonOrigin + Math.cos(angle) * room.w * .24;
       const y = Math.sin(angle) * room.h * .24;
       const enemy = createBiomeEnemy(x, y, {
@@ -4538,23 +3469,10 @@ function switchDungeonRoom(id, from) {
   }
 }
 function dungeonControls() {
-  const dungeon = game.epilogue.dungeon;
-  const room = dungeonRooms[dungeon.room];
-  const controls = room.doors.map(([id, x, y, label]) => ({ id, x, y, label, kind: 'door' }));
-  if (dungeon.room === 'relay' && dungeon.relayStep < relayOrder.length) {
-    controls.push({ x: 0, y: -70, label: 'Read maintenance panel', kind: 'panel' });
-    controls.push(...['AMBER', 'WHITE', 'BLUE'].map((id, i) => ({ id, x: (i - 1) * 170, y: 140, kind: 'relay', label: `${id} relay` })));
-  }
-  if (room.loot && !game.epilogue.loot.includes(room.loot)) controls.push({ id: room.loot, x: 95, y: -95, label: 'Open sealed cache', kind: 'loot' });
-  return controls;
+  return getDungeonControls(game.epilogue.dungeon, game.epilogue.loot);
 }
 function dungeonDoorLocked(id) {
-  const dungeon = game.epilogue.dungeon;
-  if (dungeon.room === 'arena') return !dungeon.victory;
-  if (dungeon.room === 'relay' && id === 'ward') return dungeon.relayStep !== relayOrder.length;
-  return Boolean(dungeonRooms[dungeon.room].enemies && !dungeon.cleared.includes(dungeon.room)
-    && !((dungeon.room === 'works' && id === 'entry') || (dungeon.room === 'ward' && id === 'relay')
-      || (dungeon.room === 'stores' && id === 'works') || (dungeon.room === 'records' && id === 'ward')));
+  return isDungeonDoorLocked(game.epilogue.dungeon, id);
 }
 function interactEpilogue() {
   const { dungeon, guardianCleared } = game.epilogue;
@@ -4568,8 +3486,7 @@ function interactEpilogue() {
     } else if (control.kind === 'panel') {
       epilogueNotice('MAINTENANCE ORDER // BLUE (COOLING) → AMBER (POWER) → WHITE (SIGNAL)');
     } else if (control.kind === 'relay') {
-      if (control.id === relayOrder[dungeon.relayStep]) dungeon.relayStep++;
-      else dungeon.relayStep = Number(control.id === relayOrder[0]);
+      advanceRelay(dungeon, control.id);
       epilogueNotice(dungeon.relayStep === relayOrder.length ? 'RELAY ALIGNED // WARD OPEN' : `RELAY ALIGNMENT // ${dungeon.relayStep} OF 3`);
     } else if (dungeon.cleared.includes(dungeon.room)) {
       game.epilogue.loot.push(control.id);
@@ -4738,166 +3655,84 @@ function updateVoidStalker(enemy, dt) {
     enemy.huntTimer = enemy.comboRemaining > 0 ? .18 : phase.recovery;
   }
 }
-const foremanPhases = [
-  { interval: 13, waveSize: 4, limit: 9, attacks: ['slam', 'fan', 'sweep'] },
-  { interval: 10, waveSize: 6, limit: 14, attacks: ['charge', 'burst', 'slam', 'charge'] },
-  { interval: 7, waveSize: 8, limit: 19, attacks: ['grid', 'charge', 'cross', 'burst', 'fan'] }
-];
-const foremanArenaLimit = 32;
-const foremanReinforcements = [
-  ['skirmisher', 42], ['hunter', 30], ['tank', 13], ['elite', 9],
-  ['worm', 4], ['walker', 2], ['mini-boss', 1], ['stalker', .15]
-];
-function rollForemanReinforcement(roll, stalkerAvailable) {
-  const pool = foremanReinforcements.filter(([type]) => type !== 'stalker' || stalkerAvailable);
-  let ticket = roll * pool.reduce((total, [, weight]) => total + weight, 0);
-  return pool.find(([, weight]) => (ticket -= weight) < 0)[0];
-}
 function updateForemanHorde(enemy, dt, phase) {
-  enemy.waveTimer -= dt;
-  if (enemy.waveTimer > 0) return;
-  const living = game.enemies.filter(add => add !== enemy && add.hp > 0 && !add.defeated).length;
-  if (!enemy.waveGates.length) {
-    if (living >= phase.limit) {
-      enemy.waveTimer = 2;
-      return;
-    }
-    const { w, h } = dungeonRooms.arena;
-    enemy.waveGates = [-1, 1].flatMap(side => [-1, 1].map(row => ({
-      x: dungeonOrigin + side * (w / 2 - 100), y: row * (h / 2 - 90)
-    })));
-    enemy.waveTimer = 1.15;
-    epilogueWarning(125);
-    return;
+  const result = advanceForemanHordeState(enemy, dt, phase, {
+    getLiving: () => game.enemies.filter(add => add !== enemy && add.hp > 0 && !add.defeated).length,
+    player: game.player,
+    arena: dungeonRooms.arena,
+    origin: dungeonOrigin,
+    random: Math.random,
+    spawn: spawnForemanReinforcement
+  });
+  if (result.warning) epilogueWarning(125);
+}
+function spawnForemanReinforcement(type, x, y) {
+  if (type === 'stalker') {
+    const stalker = createVoidStalker();
+    Object.assign(stalker, { x, y, foremanReinforcement: true, isAggroed: true, huntState: 'circle', huntTimer: 2 });
+    return Boolean(addEnemy(stalker));
   }
-  const gates = enemy.waveGates.filter(gate => Math.hypot(game.player.x - gate.x, game.player.y - gate.y) >= 210);
-  const count = gates.length ? Math.min(phase.waveSize, phase.limit - living) : 0;
-  for (let i = 0; i < count; i++) {
-    const gate = gates[i % gates.length];
-    const angle = i * Math.PI * .75;
-    const { x, y } = { x: gate.x + Math.cos(angle) * 28, y: gate.y + Math.sin(angle) * 28 };
-    const type = rollForemanReinforcement(Math.random(), !enemy.summonedStalker);
-    if (type === 'stalker') {
-      const stalker = createVoidStalker();
-      Object.assign(stalker, { x, y, foremanReinforcement: true, isAggroed: true, huntState: 'circle', huntTimer: 2 });
-      if (addEnemy(stalker)) enemy.summonedStalker = true;
-    } else if (type === 'worm' || type === 'walker') {
-      addEnemy(type === 'worm' ? createVoidWorm(x, y) : createVoidWalker(x, y));
-    } else {
-      const sector = Math.floor(Math.random() * sectorRegions.length);
-      const region = Math.floor(Math.random() * sectorRegions[sector].length);
-      const variant = enemyVariants.find(entry => entry.name.toLowerCase() === type);
-      createBiomeEnemy(x, y, { ...sectorRegions[sector][region], sector: sector + 1, key: `sector-${sector}-${region}` }, variant);
-    }
+  if (type === 'worm' || type === 'walker') {
+    addEnemy(type === 'worm' ? createVoidWorm(x, y) : createVoidWalker(x, y));
+    return false;
   }
-  if (count > 0) enemy.wave++;
-  enemy.waveGates = [];
-  enemy.waveTimer = count > 0 ? phase.interval : 2;
+  const sector = Math.floor(Math.random() * sectorRegions.length);
+  const region = Math.floor(Math.random() * sectorRegions[sector].length);
+  const variant = enemyVariants.find(entry => entry.name.toLowerCase() === type);
+  createBiomeEnemy(x, y, { ...sectorRegions[sector][region], sector: sector + 1, key: `sector-${sector}-${region}` }, variant);
+  return false;
 }
 function createForeman() {
   const maxHp = 660;
-  const enemy = { x: dungeonOrigin, y: -125, r: 60, hp: maxHp, maxHp, family: 'THE FOREMAN',
-    variant: 'CONTINUITY OVERSEER', familyIndex: 24, boss: true, foreman: true, phase: 1,
-    pattern: 0, moveState: 'recover', moveTimer: 2, contactDamage: 14, color: '#ff925e', shieldTimer: 0,
-    wave: 0, waveTimer: 3, waveGates: [], summonedStalker: false };
+  const enemy = createForemanState(dungeonOrigin, -125, maxHp);
   attachEnemyHealth(enemy);
   return enemy;
 }
+function resolveForemanAttack(enemy, player) {
+  const effects = getForemanAttackEffects(enemy, player);
+  game.projectiles.push(...effects.projectiles);
+  if (effects.damage > 0) game.health -= effects.damage * (1 - (getArmorEffects().voidDamageReduction || 0));
+}
 function updateForeman(enemy, dt) {
   const player = game.player;
-  if (enemy.phase < 3 && enemy.hp <= enemy.maxHp * (3 - enemy.phase) / 3) {
-    enemy.phase++;
-    enemy.pattern = 0;
-    enemy.moveState = 'recover';
-    enemy.moveTimer = 1.7;
-    enemy.r = enemy.phase === 2 ? 49 : 68;
-    enemy.zones = [];
-    enemy.waveTimer = Math.min(enemy.waveTimer, 1.7);
-    epilogueNotice(enemy.phase === 2 ? 'THE FOREMAN // CONTAINMENT BROKEN' : 'THE FOREMAN // EMERGENCY OVERRIDE');
+  const changedPhase = advanceForemanPhase(enemy);
+  if (changedPhase) {
+    epilogueNotice(changedPhase === 2 ? 'THE FOREMAN // CONTAINMENT BROKEN' : 'THE FOREMAN // EMERGENCY OVERRIDE');
     epilogueWarning(260);
     return;
   }
   const phase = foremanPhases[enemy.phase - 1];
   if (game.epilogue.dungeon?.room === 'arena') updateForemanHorde(enemy, dt, phase);
-  const remaining = enemy.moveTimer;
-  enemy.moveTimer -= dt;
-  if (enemy.moveState === 'charge') {
-    bossCharge(enemy, Math.min(dt, remaining), enemy.phase === 2 ? 1080 : 1160, 34);
-    if (enemy.moveTimer > 0) return;
-    enemy.moveState = 'recover';
-    enemy.moveTimer = 1.15;
+  const action = advanceForemanMove(enemy, dt);
+  if (action.type === 'charge') {
+    bossCharge(enemy, action.duration, enemy.phase === 2 ? 1080 : 1160, 34);
     return;
   }
-  if (enemy.moveTimer > 0) {
-    if (enemy.moveState === 'recover' && enemy.phase > 1 && enemy.moveTimer < .8
-        && Math.hypot(player.x - enemy.x, player.y - enemy.y) > 160) {
+  if (action.type === 'wait') {
+    if (action.approach && Math.hypot(player.x - enemy.x, player.y - enemy.y) > 160) {
       const direction = Math.atan2(player.y - enemy.y, player.x - enemy.x);
       enemy.x += Math.cos(direction) * 145 * dt;
       enemy.y += Math.sin(direction) * 145 * dt;
     }
     return;
   }
-  if (enemy.moveState === 'windup') {
-    if (enemy.attack === 'charge') {
-      enemy.moveState = 'charge';
-      enemy.moveTimer = .65;
-      enemy.chargeHit = false;
-      return;
-    }
-    if (enemy.attack === 'fan' || enemy.attack === 'burst') {
-      const radial = enemy.attack === 'burst';
-      const count = radial ? 16 : 7;
-      for (let i = 0; i < count; i++) {
-        const angle = enemy.chargeAngle + (radial ? i * Math.PI * 2 / count : (i - 3) * .17);
-        const speed = radial ? 485 : 660;
-        game.projectiles.push({ x: enemy.x, y: enemy.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-          life: 1.9, radius: 8, damage: radial ? 17 : 14, color: '#ffcb81' });
-      }
-    } else if (enemy.zones.some(zone => zone.radius
-      ? Math.hypot(player.x - zone.x, player.y - zone.y) <= zone.radius
-      : Math.abs(player.x - zone.x) <= zone.w / 2 && Math.abs(player.y - zone.y) <= zone.h / 2)) {
-      game.health -= (enemy.phase === 1 ? 25 : 35) * (1 - (getArmorEffects().voidDamageReduction || 0));
-    }
-    enemy.moveState = 'impact';
-    enemy.moveTimer = .24;
+  if (action.type === 'charge-start' || action.type === 'recovered') return;
+  if (action.type === 'attack') {
+    resolveForemanAttack(enemy, player);
     return;
   }
-  if (enemy.moveState === 'impact') {
-    enemy.moveState = 'recover';
-    enemy.moveTimer = enemy.phase === 3 ? .85 : 1.2;
-    enemy.zones = [];
-    return;
-  }
-  enemy.moveState = 'windup';
-  enemy.attack = phase.attacks[enemy.pattern++ % phase.attacks.length];
-  enemy.moveTimer = enemy.attack === 'charge' ? .72 : enemy.attack === 'cross' ? 1.15 : 1;
-  enemy.chargeAngle = Math.atan2(player.y - enemy.y, player.x - enemy.x);
-  enemy.zones = [];
-  if (enemy.attack === 'slam') enemy.zones.push({ x: player.x, y: player.y, radius: 138 });
-  if (enemy.attack === 'sweep' || enemy.attack === 'cross') {
-    const { w, h } = dungeonRooms.arena;
-    enemy.zones.push({ x: player.x, y: 0, w: 156, h });
-    if (enemy.attack === 'cross') enemy.zones.push({ x: dungeonOrigin, y: player.y, w, h: 140 });
-  }
-  if (enemy.attack === 'grid') {
-    enemy.zones.push({ x: player.x, y: player.y, radius: 155 });
-    for (const x of [-490, -245, 0, 245, 490]) {
-      enemy.zones.push({ x: dungeonOrigin + x, y: -228, radius: 105 }, { x: dungeonOrigin + x, y: 228, radius: 105 });
-    }
-  }
-  epilogueWarning(enemy.phase === 1 ? 340 : 210);
+  if (action.type === 'begin-attack') epilogueWarning(beginForemanAttack(enemy, player, dungeonRooms.arena, dungeonOrigin));
 }
 function finishForeman() {
   const state = game.epilogue;
-  state.dungeon.victory = true;
+  const firstClear = completeForemanState(state);
   clearDungeonCombat();
   game.enemyStatus = null;
   game.decayTimer = game.attackDisabledTimer = game.radioactiveBlindTimer = 0;
-  if (state.firstClear) {
+  if (!firstClear) {
     epilogueNotice('THE FOREMAN DEFEATED // REMATCH COMPLETE');
     return;
   }
-  state.firstClear = true;
   game.blueprints.continuityWeave = true;
   epilogueNotice('FIRST CLEAR // CONTINUITY WEAVE BLUEPRINT UNLOCKED');
   questDialog.dataset.sourceId = '';
@@ -5407,16 +4242,6 @@ function updateRadioactiveEffects(dt) {
     : blindsPlayer ? .2 : Math.max(0, game.radioactiveBlindTimer - dt);
 }
 
-function distanceToSegment(x, y, startX, startY, endX, endY) {
-  const segmentX = endX - startX;
-  const segmentY = endY - startY;
-  const lengthSquared = segmentX * segmentX + segmentY * segmentY;
-  const projection = lengthSquared
-    ? Math.max(0, Math.min(1, ((x - startX) * segmentX + (y - startY) * segmentY) / lengthSquared))
-    : 0;
-  return Math.hypot(x - (startX + projection * segmentX), y - (startY + projection * segmentY));
-}
-
 function createToxicBossZone(enemy) {
   game.toxicBossZones.push({
     x: enemy.x,
@@ -5876,13 +4701,7 @@ function getManagerViewTransform() {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   const inventoryWidth = ui.managerInventory?.getBoundingClientRect().width || managerInventoryWidth;
-  const leftMargin = Math.min(110, width * .18);
-  const viewWidth = Math.max(100, width - inventoryWidth - leftMargin);
-  return {
-    centerX: leftMargin + viewWidth / 2,
-    centerY: height / 2,
-    scale: Math.min(viewWidth / (beaconRegionRadius * 2 + 120), height / (beaconRegionRadius * 2 + 120))
-  };
+  return window.FTHViewport.managerViewTransform(width, height, inventoryWidth, beaconRegionRadius);
 }
 function managerScreenToWorld(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
@@ -6049,47 +4868,12 @@ function updateStationUI() {
 function bankInventory() { let deposited = false; resourceTypes.forEach(resource => { const amount = game.inventory[resource.key]; if (!amount) return; game.vault[resource.key] = (game.vault[resource.key] || 0) + amount; game.inventory[resource.key] = 0; deposited = true; }); if (deposited) writeLegacyValue('horde-vault', JSON.stringify(game.vault)); return deposited; }
 function getCraftResourceAmount(key) { if (weaponCatalog[key]) return game.unlockedWeapons[key] ? 1 : 0; if (key === 'relic') return game.relics; if (key === 'atlasCrystal') return game.atlasCrystals; if (key === 'steelPlate') return game.stationItems.steelPlate || 0; return game.vault[key] || 0; }
 function spendCraftResource(key, amount) { if (weaponCatalog[key]) return; if (key === 'relic') game.relics = Math.max(0, game.relics - amount); else if (key === 'atlasCrystal') game.atlasCrystals = Math.max(0, game.atlasCrystals - amount); else if (key === 'steelPlate') game.stationItems.steelPlate = Math.max(0, (game.stationItems.steelPlate || 0) - amount); else game.vault[key] = Math.max(0, (game.vault[key] || 0) - amount); }
-const stationRecipes = { 
-  medkit: { name: 'MEDKIT', 
-  time: 4, cost: { fiber: 4, crystal: 2 }, 
-  output: { medkit: 1 } }, 
-  steelPlate: { name: 'STEEL PLATE', time: 7, cost: { steel: 5, stone: 2 }, 
-  output: { steelPlate: 1 } }, 
-  smeltIron: { name: 'SMELTED IRON', time: 6, cost: { rawIron: 3, fuel: 10 }, 
-  output: { iron: 3 } }, 
-  makeSteel: { name: 'STEEL', time: 8, cost: { iron: 2, stone: 3, fuel: 10 }, 
-  output: { steel: 2 } }, 
-  refineFuel: { name: 'REFINED FUEL', time: 5, cost: { wood: 2, fiber: 2, fuel: 3 }, 
-  output: { fuel: 12 } }, ...weaponRecipes, ...armorRecipes, ...Object.fromEntries(Object.entries(ammoCatalog).map(([key, ammo]) => [`ammo_${key}`, { name: ammo.name, time: 3, cost: ammo.cost, ammo: key, amount: ammo.amount }])) };
-const blueprintTierCosts = {
-  sidearm: 0, machete: 0, spear: 0, smg: 10, duelSidearm: 15,
-  shotgun: 25, burstRifle: 30, flamethrower: 35, warHammer: 40, sniper: 45,
-  laser: 55, grenadeLauncher: 60, pulseCarbine: 65, combatPistol: 70, laserBlade: 75,
-  magicGauntlet: 90, minigun: 95, railgun: 110, voidBatar: 130, radBeam: 150, cosmosGauntlet: 170,
-  scoutArmor: 10, reinforcedArmor: 25, hazardArmor: 50, voidArmor: 90, hazmatSuit: 120
-};
-function getBlueprintRepCost(recipeKey) {
-  return blueprintTierCosts[recipeKey] ?? 0;
-}
-function requiresBlueprint(recipeKey) {
-  return Boolean(weaponRecipes[recipeKey] || armorRecipes[recipeKey]);
-}
-function getBlueprintSalvageCost(recipeKey) {
-  return 10 + Math.ceil(getBlueprintRepCost(recipeKey) * 1.5 / 5) * 5;
-}
-function getBlueprintRequirementLabel(recipeKey) {
-  if (recipeKey === 'continuityWeave') return 'BLUEPRINT REQUIRED // DEFEAT THE FOREMAN';
-  return recipeKey === 'radBeam'
-    ? 'BLUEPRINT REQUIRED // RADIOACTIVE MINI-BOSS DROP (35%)'
-    : `BLUEPRINT REQUIRED // ARMORER: ${getBlueprintRepCost(recipeKey)} REP + ${getBlueprintSalvageCost(recipeKey)} SALVAGE`;
-}
+const stationRecipes = window.FTHEquipment.stationRecipes;
 function isBlueprintUnlocked(recipeKey) {
   return !requiresBlueprint(recipeKey) || Boolean(game.blueprints?.[recipeKey]);
 }
-function getBlueprintName(recipeKey) {
-  return stationRecipes[recipeKey]?.name || recipeKey.toUpperCase();
-}
-function buyBlueprint(recipeKey) {
+function buyBlueprint(recipeKey, sourceId = null) {
+  if (sourceId && (sourceId !== 'armorer' || !isQuestDialogAtSource(sourceId))) return;
   if (salvageDeposit) {
     showQuestMessage('BANKING SALVAGE // TRY AGAIN IN A MOMENT');
     return false;
@@ -6129,21 +4913,6 @@ function renderBlueprintShop() {
     return `<div class="blueprint-row"><span>${getBlueprintName(recipeKey)}</span><small>${owned ? 'OWNED' : dropOnly ? getBlueprintRequirementLabel(recipeKey) : `${rep} REP // ${price} SALVAGE`}</small>${owned || dropOnly ? '' : `<button type="button" data-buy-blueprint="${recipeKey}" ${game.armorerRep < rep || salvage < price ? 'disabled' : ''}>BUY</button>`}</div>`;
   }).join('')}</div>`;
 }
-function openCraftDetails(recipeKey, requestedQuantity = 1) { const recipe = stationRecipes[recipeKey]; if (!recipe) return; const repeatable = !recipe.weapon && !recipe.armor; const quantity = repeatable ? Math.max(1, Math.min(5, requestedQuantity)) : 1; const costEntries = Object.entries(recipe.cost || {}); const materialRows = costEntries.map(([key, amount]) => { const resource = resourceTypes.find(item => item.key === key) || { name: key === 'steelPlate' ? 'STEEL PLATE' : key.toUpperCase() }; const required = amount * quantity; const owned = getCraftResourceAmount(key); const ready = owned >= required; return `<li class="${ready ? 'ready' : 'missing'}"><span>${resource.name}</span><strong>${owned} / ${required}</strong></li>`; }).join(''); const missing = costEntries.find(([key, amount]) => getCraftResourceAmount(key) < amount * quantity); const capacityExceeded = recipe.output?.medkit && (game.stationItems.medkit || 0) + quantity > 5; const canCraft = !missing && !capacityExceeded && !game.crafting; const quantityControls = repeatable ? `<div class="craft-quantity-controls"><span>QUANTITY</span>${[1, 2, 3, 4, 5].map(value => `<button type="button" data-craft-quantity="${value}" class="${value === quantity ? 'selected' : ''}" ${game.crafting ? 'disabled' : ''}>${value}</button>`).join('')}</div>` : ''; const actionLabel = game.crafting ? 'CRAFTING' : capacityExceeded ? 'STORAGE FULL' : canCraft ? `CRAFT x${quantity}` : 'NEED MATERIALS'; ui.craftDetails.dataset.recipeKey = recipeKey; ui.craftDetails.dataset.quantity = quantity; ui.craftDetails.innerHTML = `
-    <div class="craft-details-header">
-      <strong>${recipe.name}</strong>
-      <button type="button" class="detail-close" data-close-details>✕</button>
-    </div>
-    <div class="craft-details-body">
-      <div class="craft-detail-title">REQUIRED MATERIALS</div>
-      <ul class="craft-detail-list">${materialRows}</ul>
-      <div class="craft-detail-actions">
-        ${quantityControls}
-        <button type="button" data-craft-confirm="${recipeKey}" ${canCraft ? '' : 'disabled'}>${actionLabel}</button>
-      </div>
-    </div>
-  `; ui.craftDetails.hidden = false; }
-function craftItem(recipeKey, requestedQuantity = 1) { if (getBiome(game.player.x, game.player.y).key !== 'sanctuary' || game.crafting) return; const recipe = stationRecipes[recipeKey]; const repeatable = !recipe.weapon && !recipe.armor; const quantity = repeatable ? Math.max(1, Math.min(5, requestedQuantity)) : 1; if (recipe.output?.medkit && (game.stationItems.medkit || 0) + quantity > 5) { ui.stationOutput.textContent = 'MEDKIT STORAGE FULL'; return; } const missing = Object.entries(recipe.cost).find(([key, amount]) => getCraftResourceAmount(key) < amount * quantity); if (missing) { const shortage = missing[1] * quantity - getCraftResourceAmount(missing[0]); ui.stationOutput.textContent = `NEED ${shortage} MORE ${missing[0].toUpperCase()}`; return; } Object.entries(recipe.cost).forEach(([key, amount]) => { spendCraftResource(key, amount * quantity); }); game.crafting = { recipeKey, quantity, remaining: recipe.time * quantity, total: recipe.time * quantity }; writeLegacyValue('horde-vault', JSON.stringify(game.vault)); updateInventoryUI(); updateStationButtons(); ui.stationOutput.textContent = `CRAFTING ${recipe.name} x${quantity} // ${recipe.time * quantity}s`; openCraftDetails(recipeKey, quantity); }
 function getStationRecipe(recipeKey) {
   if (recipeKey === 'depotResupply') return game.crafting?.orders ? depotResupplyRecipe(game.crafting.orders) : null;
   if (recipeKey === 'medkit' && game.sanctuary.projects.medical >= 2) {
@@ -6532,18 +5301,15 @@ const renderCraftDetails = openCraftDetails;
 openCraftDetails = function(recipeKey, requestedQuantity = 1, requestedSlot = 0) {
   renderCraftDetails(recipeKey, requestedQuantity, requestedSlot);
   const recipe = stationRecipes[recipeKey];
-  if (!recipe?.weapon || getWeaponPrerequisite(recipe)) return;
-  ui.craftDetails.querySelectorAll('[data-craft-slot]').forEach(button => button.disabled = Boolean(game.crafting) || !isBlueprintUnlocked(recipeKey));
+  if (recipe?.weapon && !getWeaponPrerequisite(recipe)) {
+    ui.craftDetails.querySelectorAll('[data-craft-slot]').forEach(button => button.disabled = Boolean(game.crafting) || !isBlueprintUnlocked(recipeKey));
+  }
+  const moduleRecipe = getStationRecipe(recipeKey);
+  if (moduleRecipe?.beaconModule) {
+    const title = ui.craftDetails.querySelector('.craft-detail-title');
+    title?.insertAdjacentHTML('beforebegin', `<div class="module-description">${moduleRecipe.description}<br>INSTALLED: ${game.beaconStations.find(station => station.id === moduleRecipe.beaconStationId).modules[moduleRecipe.moduleKey]}</div>`);
+  }
 };
-const renderModuleCraftDetails = openCraftDetails;
-openCraftDetails = function(recipeKey, requestedQuantity = 1, requestedSlot = 0) {
-  renderModuleCraftDetails(recipeKey, requestedQuantity, requestedSlot);
-  const recipe = getStationRecipe(recipeKey);
-  if (!recipe?.beaconModule) return;
-  const title = ui.craftDetails.querySelector('.craft-detail-title');
-  title?.insertAdjacentHTML('beforebegin', `<div class="module-description">${recipe.description}<br>INSTALLED: ${game.beaconStations.find(station => station.id === recipe.beaconStationId).modules[recipe.moduleKey]}</div>`);
-};
-function drawBiomeHazard(biome, width, height) { if (biome.key === 'sanctuary' || biome.key.startsWith('beacon-')) return; const hazard = biome.effects.hazard; const time = performance.now() / 1000; const name = hazard.name; ctx.save(); ctx.globalAlpha = .2; if (name.includes('MIST') || name.includes('ASH') || name.includes('SPORES') || name.includes('RAIN')) { ctx.fillStyle = biome.color; for (let i = 0; i < 28; i++) { const x = (i * 97 + time * 18) % width; const y = (i * 53 + time * 11) % height; ctx.beginPath(); ctx.arc(x, y, 3 + (i % 4), 0, Math.PI * 2); ctx.fill(); } } else if (name.includes('HEAT') || name.includes('EMBER') || name.includes('FIRE') || name.includes('BURN')) { ctx.strokeStyle = biome.color; ctx.lineWidth = 2; for (let i = 0; i < 18; i++) { const x = (i * 131 + time * 35) % width; const y = (i * 71 + time * 24) % height; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 12, y + 28); ctx.stroke(); } } else if (name.includes('FREEZE') || name.includes('FROST') || name.includes('COLD')) { ctx.fillStyle = biome.color; for (let i = 0; i < 24; i++) { const x = (i * 83 + time * 12) % width; const y = (i * 61 + time * 30) % height; ctx.fillRect(x, y, 2, 8); } } else if (name.includes('LIGHTNING') || name.includes('THUNDER')) { ctx.strokeStyle = biome.color; ctx.lineWidth = 3; for (let i = 0; i < 3; i++) { const x = (i * 211 + time * 7) % width; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x - 14, height * .25); ctx.lineTo(x + 8, height * .5); ctx.lineTo(x - 12, height * .78); ctx.stroke(); } } else if (name.includes('ROOT') || name.includes('BONE')) { ctx.strokeStyle = biome.color; ctx.lineWidth = 4; for (let i = 0; i < 8; i++) { const x = i * width / 7; ctx.beginPath(); ctx.moveTo(x, height); ctx.quadraticCurveTo(x + 20, height * .7, x - 8, height * .42); ctx.stroke(); } } else if (name.includes('GRAVITY') || name.includes('PRESSURE') || name.includes('HORIZON')) { ctx.strokeStyle = biome.color; ctx.lineWidth = 2; for (let radius = 70; radius < Math.max(width, height); radius += 100) { ctx.beginPath(); ctx.arc(width / 2, height / 2, radius + Math.sin(time * 2 + radius) * 8, 0, Math.PI * 2); ctx.stroke(); } } else { ctx.fillStyle = biome.color; for (let i = 0; i < 18; i++) { const x = (i * 113 + time * 20) % width; const y = (i * 67 + time * 14) % height; ctx.beginPath(); ctx.arc(x, y, 2 + i % 3, 0, Math.PI * 2); ctx.fill(); } } ctx.restore(); }
 function generateHazardZones() { const zones = []; const random = seededRandom(game.seed + 71); for (let i = 0; i < 110; i++) { const x = (random() - .5) * mapRadius * 2; const y = (random() - .5) * mapRadius * 1.5; const biome = getBiome(x, y); if (biome.key === 'sanctuary' || biome.key === 'void' || biome.key.startsWith('beacon-')) continue; zones.push({ x, y, radius: 90 + random() * 150, biomeKey: biome.key, color: biome.color, damagePerSecond: biome.effects.hazard.zoneDamagePerSecond * 1.6, hazard: biome.effects.hazard }); } return zones; }
 function drawHazardShape(context, zone) {
   const visual = zone.hazard?.visual || 'pool';
@@ -6589,204 +5355,49 @@ function drawBrambleZones() {
   });
   ctx.restore();
 }
-function drawSectorFourEffects() {
+function drawHazardZones() {
+  if (!game.hazardZones.length) return;
+  const biome = getBiome(game.player.x, game.player.y);
+  const managerView = game.managerMode ? getManagerViewTransform() : null;
+  const view = window.FTHViewport.worldViewBounds(game.camera, canvas.clientWidth, canvas.clientHeight, managerView);
   const camX = game.camera.x - canvas.clientWidth / 2;
   const camY = game.camera.y - canvas.clientHeight / 2;
+  const time = performance.now() / 1000;
   ctx.save();
   ctx.translate(-camX, -camY);
-  game.radioactiveBombZones.forEach(zone => {
-    ctx.save();
-    const activeAlpha = zone.active ? .35 * Math.max(0, zone.life / 3) : .42;
-    ctx.globalAlpha = activeAlpha;
-    ctx.fillStyle = zone.active ? '#e34c4c' : '#ff7777';
-    ctx.strokeStyle = zone.active ? '#ff7777' : '#ffd0a8';
-    ctx.lineWidth = zone.active ? 4 : 5;
-    ctx.beginPath();
-    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+  game.hazardZones.forEach(zone => {
+    const radius = zone.radius;
+    if (!window.FTHViewport.isInWorldView(view, zone.x, zone.y, radius + 4)) return;
+    ctx.globalAlpha = zone.biomeKey === biome.key ? .34 : .12;
+    ctx.fillStyle = zone.color;
+    ctx.strokeStyle = zone.color;
+    ctx.lineWidth = 3;
+    drawHazardShape(ctx, zone);
     ctx.fill();
     ctx.stroke();
-    if (!zone.active) {
-      ctx.globalAlpha = .8;
-      ctx.setLineDash([14, 10]);
+    ctx.globalAlpha *= .8;
+    if (zone.hazard.visual.includes('ice') || zone.hazard.visual.includes('spikes')) {
+      for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.moveTo(zone.x + (i - 2) * radius / 3, zone.y + radius * .45);
+        ctx.lineTo(zone.x + (i - 2) * radius / 4, zone.y - radius * .6);
+        ctx.stroke();
+      }
+    } else if (zone.hazard.visual.includes('lightning') || zone.hazard.visual.includes('pylon')) {
       ctx.beginPath();
-      ctx.arc(zone.x, zone.y, zone.radius * Math.max(.15, zone.telegraphTimer / 2), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.restore();
-  });
-  game.lightningStrikes.forEach(strike => {
-    ctx.save();
-    if (strike.struck) {
-      ctx.globalAlpha = Math.max(0, strike.flashTimer / .25) * (settings.reducedEffects ? .35 : 1);
-      ctx.strokeStyle = '#d9faff';
-      ctx.shadowBlur = 18;
-      ctx.shadowColor = '#8bdff0';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(strike.x, strike.y - 180);
-      ctx.lineTo(strike.x - 12, strike.y - 95);
-      ctx.lineTo(strike.x + 10, strike.y - 35);
-      ctx.lineTo(strike.x, strike.y);
+      ctx.moveTo(zone.x, zone.y - zone.radius);
+      ctx.lineTo(zone.x - 10, zone.y - zone.radius * .25);
+      ctx.lineTo(zone.x + 8, zone.y + zone.radius * .05);
+      ctx.lineTo(zone.x - 4, zone.y + zone.radius);
       ctx.stroke();
     } else {
-      ctx.globalAlpha = .65;
-      ctx.fillStyle = '#f6ed9833';
-      ctx.strokeStyle = '#f6ed98';
-      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(strike.x, strike.y, strike.radius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(zone.x, zone.y, radius * (.55 + Math.sin(time * 2 + zone.x) * .08), 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.restore();
-  });
-  game.portals.forEach(portal => {
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, portal.timer);
-    ctx.strokeStyle = '#ca8bea';
-    ctx.fillStyle = '#ca8bea33';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.ellipse(portal.x, portal.y, 42, 24, performance.now() / 500, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  });
-  game.enemyTrails.forEach(trail => {
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, trail.life / trail.maxLife) * .65;
-    ctx.fillStyle = trail.color || '#ef6672';
-    ctx.beginPath();
-    ctx.arc(trail.x, trail.y, trail.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  });
-  game.toxicBossZones.forEach(zone => {
-    ctx.save();
-    ctx.globalAlpha = .45 * zone.life / zone.maxLife;
-    ctx.fillStyle = '#8fbf3f';
-    ctx.strokeStyle = '#b7dc61';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  });
-  game.abyssalBossWaves.forEach(wave => {
-    ctx.save();
-    ctx.globalAlpha = .32 * wave.life / wave.maxLife;
-    ctx.fillStyle = '#709ed0';
-    ctx.strokeStyle = '#b9d5f2';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(wave.x, wave.y, wave.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  });
-  game.darkBossDashCircles.forEach(circle => {
-    ctx.save();
-    ctx.globalAlpha = .6 * circle.life / circle.maxLife;
-    ctx.fillStyle = '#809eea55';
-    ctx.strokeStyle = '#a9bdff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(circle.x, circle.y, circle.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  });
-  game.projectiles.filter(projectile => projectile.singularity).forEach(projectile => {
-    ctx.save();
-    ctx.globalAlpha = .22;
-    ctx.fillStyle = '#ec7dc4';
-    ctx.strokeStyle = '#f3a5dc';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(projectile.x, projectile.y, projectile.singularityRadius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.globalAlpha = .9;
-    ctx.beginPath();
-    ctx.arc(projectile.x, projectile.y, projectile.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  });
-  game.enemies.forEach(enemy => {
-    if (hasEnemyEffect(enemy, 'radioactive-aura')) {
-      ctx.save();
-      ctx.globalAlpha = .18 + Math.sin(performance.now() / 160) * .04;
-      ctx.fillStyle = '#e34c4c';
-      ctx.strokeStyle = '#ff7777';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(enemy.x, enemy.y, radioactiveAuraRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (enemy.effect === 'dead-star-boss-aura' && enemy.deadStarAuraTimer > 0) {
-      ctx.save();
-      ctx.globalAlpha = .22 * enemy.deadStarAuraTimer / .75;
-      ctx.fillStyle = '#ffb067';
-      ctx.strokeStyle = '#ffdf91';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(enemy.x, enemy.y, deadStarBossAuraRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (enemy.effect === 'dark-boss-charge' && enemy.darkDashPauseTimer > 0) {
-      ctx.save();
-      ctx.globalAlpha = .65;
-      ctx.strokeStyle = '#a9bdff';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(enemy.x, enemy.y, enemy.r + 18, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (enemy.effect === 'frozen-boss-aura' || enemy.effect === 'ashen-boss-aura') {
-      ctx.save();
-      ctx.globalAlpha = .2 + Math.sin(performance.now() / 180) * .04;
-      ctx.fillStyle = enemy.effect === 'frozen-boss-aura' ? '#8bd9f2' : '#d8a75d';
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(enemy.x, enemy.y, sectorOneBossAuraRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (hasEnemyEffect(enemy, 'spin-attack') && enemy.spinTimer > 0) {
-      ctx.save();
-      ctx.globalAlpha = enemy.spinTimer / .5;
-      ctx.strokeStyle = '#809eea';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.arc(enemy.x, enemy.y, 80, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (!hasEnemyEffect(enemy, 'storm-sword') || enemy.stormSwingTimer <= 0) return;
-    ctx.save();
-    ctx.translate(enemy.x, enemy.y);
-    ctx.rotate(enemy.facingAngle);
-    ctx.strokeStyle = '#8db7ee';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(enemy.r, -18);
-    ctx.lineTo(enemy.r + 52, 0);
-    ctx.lineTo(enemy.r, 18);
-    ctx.stroke();
-    ctx.restore();
   });
   ctx.restore();
 }
-function drawHazardZones() { if (!game.hazardZones.length) return; const biome = getBiome(game.player.x, game.player.y); const camX = game.camera.x - canvas.clientWidth / 2; const camY = game.camera.y - canvas.clientHeight / 2; const time = performance.now() / 1000; ctx.save(); ctx.translate(-camX, -camY); game.hazardZones.forEach(zone => { const radius = zone.radius; ctx.globalAlpha = zone.biomeKey === biome.key ? .34 : .12; ctx.fillStyle = zone.color; ctx.strokeStyle = zone.color; ctx.lineWidth = 3; drawHazardShape(ctx, zone); ctx.fill(); ctx.stroke(); ctx.globalAlpha *= .8; if (zone.hazard.visual.includes('ice') || zone.hazard.visual.includes('spikes')) { for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(zone.x + (i - 2) * radius / 3, zone.y + radius * .45); ctx.lineTo(zone.x + (i - 2) * radius / 4, zone.y - radius * .6); ctx.stroke(); } } else if (zone.hazard.visual.includes('lightning') || zone.hazard.visual.includes('pylon')) { ctx.beginPath(); ctx.moveTo(zone.x, zone.y - zone.radius); ctx.lineTo(zone.x - 10, zone.y - zone.radius * .25); ctx.lineTo(zone.x + 8, zone.y + zone.radius * .05); ctx.lineTo(zone.x - 4, zone.y + zone.radius); ctx.stroke(); } else { ctx.beginPath(); ctx.arc(zone.x, zone.y, radius * (.55 + Math.sin(time * 2 + zone.x) * .08), 0, Math.PI * 2); ctx.stroke(); } }); ctx.restore(); }
 function drawVoidMapRegions() {
   const scale = getTacticalMapScale();
   const center = getMapCenter();
@@ -6911,46 +5522,30 @@ function drawSanctuaryBuildStations() {
   ctx.restore();
 }
 function getSanctuaryNpcPositions(time = game.elapsedTime) {
-  const positions = sanctuaryNpcDefinitions.map((npc, index) => getSanctuaryNpcPosition(npc, index, time));
-  return clampSeparatedSanctuaryNpcPositions(separateSanctuaryNpcPositions(positions));
+  return sanctuaryNpcSchedule.positions(time);
 }
 function separateSanctuaryNpcPositions(positions) {
-  for (let pass = 0; pass < 2; pass++) {
-    for (let first = 0; first < positions.length; first++) {
-      for (let second = first + 1; second < positions.length; second++) {
-        const dx = positions[second].x - positions[first].x;
-        const dy = positions[second].y - positions[first].y;
-        const distance = Math.hypot(dx, dy);
-        if (distance >= 42) continue;
-        const angle = distance ? Math.atan2(dy, dx) : (first + second) * Math.PI / 3;
-        const push = (42 - distance) / 2;
-        positions[first].x -= Math.cos(angle) * push;
-        positions[first].y -= Math.sin(angle) * push;
-        positions[second].x += Math.cos(angle) * push;
-        positions[second].y += Math.sin(angle) * push;
-      }
-    }
-  }
-  return positions;
+  return sanctuaryNpcSchedule.separate(positions);
 }
 function clampSeparatedSanctuaryNpcPositions(positions) {
-  const radius = beaconRegionRadius - 80;
-  return positions.map(position => {
-    const distance = Math.hypot(position.x, position.y);
-    if (distance <= radius) return position;
-    const scale = radius / distance;
-    return { x: position.x * scale, y: position.y * scale };
-  });
+  return sanctuaryNpcSchedule.clamp(positions);
 }
 function drawSanctuaryNpcs() {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const managerView = game.managerMode ? getManagerViewTransform() : null;
+  const view = window.FTHViewport.worldViewBounds(game.camera, width, height, managerView);
+  if (!window.FTHViewport.isInWorldView(view, 0, 0, beaconRegionRadius)) return;
   const camX = game.camera.x - canvas.clientWidth / 2;
   const camY = game.camera.y - canvas.clientHeight / 2;
   const time = game.elapsedTime;
   const positions = getSanctuaryNpcPositions(time);
+  const visible = positions.map(position => window.FTHViewport.isInWorldView(view, position.x, position.y, 60));
   const mission = currentCampaignMission();
   ctx.save();
   ctx.translate(-camX, -camY);
   sanctuaryNpcDefinitions.forEach((npc, index) => {
+    if (!visible[index]) return;
     const position = positions[index];
     const wanderX = position.x;
     const wanderY = position.y;
@@ -6983,6 +5578,7 @@ function drawSanctuaryNpcs() {
       if (Math.hypot(positions[first].x - positions[second].x, positions[first].y - positions[second].y) > 180) continue;
       const midpointX = (positions[first].x + positions[second].x) / 2;
       const dialogueY = Math.min(positions[first].y, positions[second].y) - 30;
+      if (!window.FTHViewport.isInWorldView(view, midpointX, dialogueY, 220)) continue;
       ctx.fillStyle = '#d58ee0';
       ctx.font = 'bold 8px Space Mono';
       const line = getNpcConversationLine(first, second, time);
@@ -7084,47 +5680,7 @@ function getNpcConversationLine(first, second, time) {
   return pool[(Math.floor(time / 4) + first * 3 + second) % pool.length];
 }
 function getSanctuaryNpcPosition(npc, index, time = game.elapsedTime) {
-  const cycleDuration = 240;
-  const cycle = Math.floor(time / cycleDuration);
-  const cycleProgress = (time % cycleDuration) / cycleDuration;
-  const home = npc.home || { x: 0, y: 0 };
-  const randomPoint = (pointCycle, salt) => {
-    const value = Math.sin((pointCycle + salt * 17.31 + index * 41.73) * 12.9898) * 43758.5453;
-    return value - Math.floor(value);
-  };
-  const randomWanderPoint = (pointCycle, salt = 0) => {
-    const angle = randomPoint(pointCycle, salt + 1) * Math.PI * 2;
-    const radius = 120 + randomPoint(pointCycle, salt + 2) * (beaconRegionRadius - 360);
-    return { x: home.x + Math.cos(angle) * radius * .35, y: home.y + Math.sin(angle) * radius * .35 };
-  };
-  const previousWander = randomWanderPoint(cycle - 1, 20);
-  const patrolPoint = npc.patrol?.[0] || home;
-  const nextPatrolPoint = npc.patrol?.[1] || patrolPoint;
-  const socialPair = Math.floor(index / 2);
-  const socialAngle = socialPair * Math.PI / 2;
-  const socialCenter = { x: Math.cos(socialAngle) * 520, y: Math.sin(socialAngle) * 520 };
-  const socialOffsetAngle = socialAngle + Math.PI / 2;
-  const socialOffset = index % 2 ? 75 : -75;
-  const socialPoint = {
-    x: socialCenter.x + Math.cos(socialOffsetAngle) * socialOffset,
-    y: socialCenter.y + Math.sin(socialOffsetAngle) * socialOffset
-  };
-  const wanderPoint = randomWanderPoint(cycle, 20);
-  const segment = cycleProgress < .2
-    ? { from: previousWander, to: patrolPoint, start: 0, end: .2 }
-    : cycleProgress < .4
-      ? { from: patrolPoint, to: nextPatrolPoint, start: .2, end: .4 }
-      : cycleProgress < .5
-        ? { from: nextPatrolPoint, to: socialPoint, start: .4, end: .5 }
-        : cycleProgress < .65
-          ? { from: socialPoint, to: socialPoint, start: .5, end: .65 }
-          : { from: socialPoint, to: wanderPoint, start: .65, end: 1 };
-  const progress = Math.max(0, Math.min(1, (cycleProgress - segment.start) / (segment.end - segment.start)));
-  const smoothProgress = progress * progress * (3 - 2 * progress);
-  return {
-    x: segment.from.x + (segment.to.x - segment.from.x) * smoothProgress,
-    y: segment.from.y + (segment.to.y - segment.from.y) * smoothProgress
-  };
+  return sanctuaryNpcSchedule.position(npc, index, time);
 }
 function drawBeaconStations() {
   const camX = game.camera.x - canvas.clientWidth / 2;
@@ -7253,10 +5809,13 @@ function drawBeaconStationMapMarkers() {
 }
 function drawGameWorld() {
   draw();
-  if (game.epilogue.dungeon) return;
+  if (game.epilogue.dungeon) {
+    renderEnemySystem();
+    return;
+  }
   drawDeepVoid();
   drawBrambleZones();
-  drawSectorFourEffects();
+  renderEnemySystem();
   drawHazardZones();
   drawPickups();
   drawSanctuaryBuildStations();
@@ -7457,6 +6016,7 @@ function drawManagerView() {
   ctx.restore();
 }
 function loop(now) {
+  frameBenchmark.update(now, game.active && !game.paused && !mapOpen && !game.managerMode && !mobilePortrait);
   const dt = Math.min((now - lastTime) / 1000, .04);
   lastTime = now;
   if (mobilePortrait) {
@@ -7480,7 +6040,13 @@ function loop(now) {
   if (game.paused) { animation = requestAnimationFrame(loop); return; }
   updateCrafting(dt); update(dt); reloadAmmo(); updateAmmoUI(); updateBiomeAnnouncement(dt);
   drawGameWorld();
-  drawMap(); drawHazardMap(); drawBeaconStationMapMarkers(); drawStalkerMapMarker(); drawWorldEventMapMarkers();
+  if (deviceMode !== 'mobile' || mapOpen) {
+    drawMap();
+    drawHazardMap();
+    drawBeaconStationMapMarkers();
+    drawStalkerMapMarker();
+    drawWorldEventMapMarkers();
+  }
   if (game.active) animation = requestAnimationFrame(loop);
 }
 function updateBiomeAnnouncement(dt) {
@@ -7601,7 +6167,7 @@ function update(dt) {
     game.questState.counters.travel += Math.hypot(p.x - previousX, p.y - previousY);
     game.questState.counters.survived += dt;
   }
-  game.questState.active.forEach(quest => { quest.progress = Math.min(quest.amount, questObjectiveProgress(quest)); });
+  window.FTHQuestModel.syncQuestProgress(game.questState);
   expireTimedQuests(dt);
   if (game.questState.tickTimer >= 1) {
     game.questState.tickTimer = 0;
@@ -7634,7 +6200,8 @@ function update(dt) {
     if (isFiring()) shoot();
   }
 
-  const insideGlassDesertHazard = game.hazardZones.some(zone => (zone.hazard?.name === 'MIRAGE BURN' || getBiome(zone.x, zone.y).name === 'GLASS DESERT') && Math.hypot(p.x - zone.x, p.y - zone.y) < zone.radius);
+  const insideGlassDesertHazard = game.hazardZones.some(zone => Math.hypot(p.x - zone.x, p.y - zone.y) < zone.radius
+    && (zone.hazard?.name === 'MIRAGE BURN' || getBiome(zone.x, zone.y).name === 'GLASS DESERT'));
   const protectedByBeacon = getBeaconStationAt(p.x, p.y)?.repaired === true;
 
   if (safe) {
@@ -7968,12 +6535,16 @@ function update(dt) {
 
   updateMeleeAttack(dt);
 
+  const enemyGrid = bulletPaths.length ? spatialGrid.build(game.enemies) : null;
+  const enemyOrder = bulletPaths.length ? new Map(game.enemies.map((enemy, index) => [enemy, index])) : null;
   for (const { b, startX, startY } of bulletPaths) {
     const dx = b.x - startX;
     const dy = b.y - startY;
     const projectileRadius = b.radius || 5;
     const hits = [];
-    for (const enemy of game.enemies) {
+    const candidates = [...spatialGrid.nearSegment(enemyGrid, startX, startY, b.x, b.y, projectileRadius)]
+      .sort((first, second) => enemyOrder.get(first) - enemyOrder.get(second));
+    for (const enemy of candidates) {
       if (enemy.defeated || enemy.shieldTimer > 0 || !enemy.hp || b.hitEnemies?.has(enemy)) continue;
       const bodyTime = projectileImpactTime(startX, startY, b.x, b.y, enemy.x, enemy.y, enemy.r + projectileRadius);
       if (hasEnemyEffect(enemy, 'ironwood-boss-shield') && enemy.ironwoodShieldHp > 0) {
@@ -8200,8 +6771,7 @@ function update(dt) {
   game.enemies = game.enemies.filter(e => e.hp > 0);
   const dungeon = game.epilogue.dungeon;
   if (dungeon) {
-    if (dungeonRooms[dungeon.room].enemies && !game.enemies.length && !dungeon.cleared.includes(dungeon.room)) {
-      dungeon.cleared.push(dungeon.room);
+    if (markRoomCleared(dungeon, game.enemies.length)) {
       epilogueNotice('ROOM CLEAR // FORWARD DOORS UNSEALED');
     }
   } else updateCampaign(dt);
@@ -8406,7 +6976,7 @@ function applyEnemyAbilities(dt) {
         const startY = centerY - Math.sin(tangentAngle) * halfLength;
         const endX = centerX + Math.cos(tangentAngle) * halfLength;
         const endY = centerY + Math.sin(tangentAngle) * halfLength;
-        if (distanceToSegment(game.player.x, game.player.y, startX, startY, endX, endY) < blackrootBossBrambleRadius + 12) {
+        if (pointSegmentDistance(game.player.x, game.player.y, startX, startY, endX, endY) < blackrootBossBrambleRadius + 12) {
           game.health -= 14 * (1 - (getArmorEffects().contactDamageReduction || 0)) * dt;
           break;
         }
@@ -8584,409 +7154,18 @@ function triggerVoidShockwave(enemy) {
 const baseUpdate = update;
 update = function(dt) { const wasEmpty = !hasInfiniteAmmo() && game.ammo === 0 && weaponCatalog[game.weapon].kind !== 'melee'; baseUpdate(dt); if (wasEmpty) { game.ammo = 0; game.reloadPending = true; } if (game.active) { applyEnemyAbilities(dt); const status = game.enemyStatus; const reduction = getArmorEffects().statusDamageReduction || 0; if (status && reduction) { const statusDamagePerSecond = (status.burn > 0 ? 6 : 0) + (status.acid > 0 ? 4 : 0) + (status.bleed > 0 ? 3 : 0) + (status.freeze > 0 || status.root > 0 ? 1 : 0); game.health = Math.min(100, game.health + statusDamagePerSecond * reduction * dt); } } };
 function renderEnemySystem() {
-  const camX = game.camera.x - canvas.clientWidth / 2;
-  const camY = game.camera.y - canvas.clientHeight / 2;
-
-  ctx.save();
-  ctx.translate(-camX, -camY);
-  ctx.textAlign = 'center';
-
-  // 1. Standard Enemies
-  game.enemies.filter(enemy => !enemy.voidWorm && !enemy.voidWalker && !enemy.voidStalker && !enemy.foreman).forEach(enemy => {
-    const shape = (enemy.familyIndex + enemy.variant.length) % 6;
-    ctx.save();
-    ctx.translate(enemy.x, enemy.y);
-    if (enemy.effect === 'null-boss-lane' && (enemy.nullLaneTimer > 0 || enemy.nullSpikesTimer > 0)) {
-      ctx.save();
-      ctx.rotate(enemy.nullLaneAngle);
-      ctx.globalAlpha = enemy.nullSpikesTimer > 0 ? .9 : .5;
-      ctx.fillStyle = enemy.nullSpikesTimer > 0 ? '#b9f4ff99' : '#f7e5c566';
-      ctx.strokeStyle = enemy.nullSpikesTimer > 0 ? '#e5fcff' : '#f7e5c5';
-      ctx.lineWidth = 3;
-      ctx.fillRect(0, -nullBossLaneWidth / 2, nullBossLaneLength, nullBossLaneWidth);
-      ctx.strokeRect(0, -nullBossLaneWidth / 2, nullBossLaneLength, nullBossLaneWidth);
-      if (enemy.nullSpikesTimer > 0) {
-        ctx.fillStyle = '#e5fcff';
-        for (let x = 14; x < nullBossLaneLength; x += 28) {
-          ctx.beginPath();
-          ctx.moveTo(x - 9, -nullBossLaneWidth / 2);
-          ctx.lineTo(x, -nullBossLaneWidth / 2 - 16);
-          ctx.lineTo(x + 9, -nullBossLaneWidth / 2);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.moveTo(x - 9, nullBossLaneWidth / 2);
-          ctx.lineTo(x, nullBossLaneWidth / 2 + 16);
-          ctx.lineTo(x + 9, nullBossLaneWidth / 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-    }
-    if (hasEnemyEffect(enemy, 'slow-aura')) {
-      ctx.save();
-      ctx.fillStyle = '#82c5d733';
-      ctx.strokeStyle = '#82c5d777';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(0, 0, frostfallAuraRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (enemy.effect === 'thunder-boss-aura') {
-      ctx.save();
-      ctx.fillStyle = '#8bdff022';
-      ctx.strokeStyle = '#8bdff077';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, sectorTwoBossAuraRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (enemy.effect === 'gravity-boss-aura') {
-      ctx.save();
-      ctx.fillStyle = '#9d7be522';
-      ctx.strokeStyle = '#c3a5ff77';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, sectorThreeBossAuraRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.strokeStyle = enemy.color;
-    ctx.fillStyle = `${enemy.color}55`;
-    ctx.lineWidth = enemy.boss ? 4 : 2;
-    ctx.globalAlpha = enemy.boss ? 0.95 : 0.82;
-
-    ctx.beginPath();
-    if (shape === 0) {
-      ctx.arc(0, 0, enemy.r + 8, 0, Math.PI * 2);
-    } else if (shape === 1) {
-      ctx.moveTo(0, -enemy.r - 8);
-      ctx.lineTo(enemy.r + 8, enemy.r + 4);
-      ctx.lineTo(-enemy.r - 8, enemy.r + 4);
-      ctx.closePath();
-    } else if (shape === 2) {
-      ctx.rect(-enemy.r - 7, -enemy.r - 7, (enemy.r + 7) * 2, (enemy.r + 7) * 2);
-    } else if (shape === 3) {
-      for (let i = 0; i < 8; i++) {
-        const angle = i * Math.PI / 4;
-        const radius = i % 2 ? enemy.r * 0.72 : enemy.r + 9;
-        ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
-      }
-      ctx.closePath();
-    } else if (shape === 4) {
-      ctx.ellipse(0, 0, enemy.r + 10, enemy.r + 2, 0, 0, Math.PI * 2);
-    } else {
-      ctx.moveTo(-enemy.r - 8, 0);
-      ctx.lineTo(0, -enemy.r - 10);
-      ctx.lineTo(enemy.r + 8, 0);
-      ctx.lineTo(0, enemy.r + 10);
-      ctx.closePath();
-    }
-    ctx.fill();
-    ctx.stroke();
-    if (enemy.effect === 'wraith-boss-guards' && enemy.wraithGuards.some(guard => !guard.defeated)) {
-      ctx.save();
-      ctx.globalAlpha = .35;
-      ctx.strokeStyle = '#c9b8ff';
-      ctx.fillStyle = '#c9b8ff22';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(0, 0, enemy.r + 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (enemy.effect === 'blackroot-boss-brambles') {
-      ctx.save();
-      ctx.strokeStyle = '#9bbf55';
-      ctx.lineWidth = blackrootBossBrambleRadius * 2;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 3; i++) {
-        const angle = enemy.brambleOrbitAngle + i * Math.PI * 2 / 3;
-        const centerX = Math.cos(angle) * (enemy.r + blackrootBossBrambleLength / 2);
-        const centerY = Math.sin(angle) * (enemy.r + blackrootBossBrambleLength / 2);
-        const tangentAngle = angle + Math.PI / 2;
-        const halfLength = blackrootBossBrambleLength / 2;
-        ctx.beginPath();
-        ctx.moveTo(centerX - Math.cos(tangentAngle) * halfLength, centerY - Math.sin(tangentAngle) * halfLength);
-        ctx.lineTo(centerX + Math.cos(tangentAngle) * halfLength, centerY + Math.sin(tangentAngle) * halfLength);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    if (enemy.effect === 'ironwood-boss-shield' && enemy.ironwoodShieldHp > 0) {
-      ctx.save();
-      ctx.rotate(Math.atan2(game.player.y - enemy.y, game.player.x - enemy.x));
-      ctx.fillStyle = '#7f9a66';
-      ctx.strokeStyle = '#d1dda2';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(enemy.r + 6, -enemy.r * .8);
-      ctx.lineTo(enemy.r + 20, -enemy.r * .6);
-      ctx.lineTo(enemy.r + 20, enemy.r * .6);
-      ctx.lineTo(enemy.r + 6, enemy.r * .8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.restore();
-
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#f7e5c5';
-    ctx.font = `${enemy.boss ? 'bold 11px' : '9px'} Space Mono`;
-    ctx.fillText(`${enemy.family} // ${enemy.variant}`, enemy.x, enemy.y - enemy.r - 18);
-
-    if (enemy.maxHp > 1) {
-      ctx.fillStyle = '#17131a';
-      ctx.fillRect(enemy.x - enemy.r, enemy.y - enemy.r - 9, enemy.r * 2, 3);
-      ctx.fillStyle = enemy.boss ? '#ffcf70' : enemy.color;
-      ctx.fillRect(enemy.x - enemy.r, enemy.y - enemy.r - 9, enemy.r * 2 * Math.max(0, enemy.hp / enemy.maxHp), 3);
-    }
-    if (enemy.effect === 'ironwood-boss-shield' && enemy.ironwoodShieldMaxHp > 0 && enemy.ironwoodShieldHp > 0) {
-      const shieldBarY = enemy.y - enemy.r - 4;
-      ctx.fillStyle = '#17131a';
-      ctx.fillRect(enemy.x - enemy.r, shieldBarY, enemy.r * 2, 3);
-      ctx.fillStyle = '#b5d68b';
-      ctx.fillRect(enemy.x - enemy.r, shieldBarY, enemy.r * 2 * (enemy.ironwoodShieldHp / enemy.ironwoodShieldMaxHp), 3);
-    }
-  });
-
-  // 2. Void Worms & Labels
-  game.enemies.filter(enemy => enemy.voidWorm).forEach(enemy => {
-    ctx.save();
-    ctx.translate(enemy.x, enemy.y);
-    ctx.rotate(Math.atan2(game.player.y - enemy.y, game.player.x - enemy.x));
-    ctx.strokeStyle = '#0e6b5c';
-    ctx.fillStyle = '#03040e';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 7; i++) {
-      const offset = i * 11;
-      const radius = i === 0 ? 20 : 15;
-      ctx.beginPath();
-      ctx.arc(-offset, 0, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(-offset - 4, -radius);
-      ctx.lineTo(-offset - 12, -radius - 8);
-      ctx.moveTo(-offset - 4, radius);
-      ctx.lineTo(-offset - 12, radius + 8);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    const barWidth = 82;
-    const barY = enemy.y - 48;
-    ctx.fillStyle = '#17131a';
-    ctx.fillRect(enemy.x - barWidth / 2, barY, barWidth, 5);
-    ctx.fillStyle = '#0e6b5c';
-    ctx.fillRect(enemy.x - barWidth / 2, barY, barWidth * Math.max(0, enemy.hp / enemy.maxHp), 5);
-    ctx.fillStyle = '#f7e5c5';
-    ctx.font = 'bold 10px Space Mono';
-    ctx.fillText(`${enemy.family} // ${enemy.variant}`, enemy.x, barY - 7);
-  });
-
-  game.enemies.filter(enemy => enemy.voidStalker || enemy.foreman).forEach(enemy => {
-    const stalker = enemy.voidStalker;
-    const windup = stalker ? enemy.huntState === 'windup' : enemy.moveState === 'windup';
-    const zones = enemy.zones ?? [];
-    if (enemy.foreman && enemy.waveGates.length) {
-      ctx.save();
-      ctx.strokeStyle = '#bf9bff';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([6, 5]);
-      for (const gate of enemy.waveGates) ctx.strokeRect(gate.x - 42, gate.y - 42, 84, 84);
-      ctx.restore();
-    }
-    if (windup || enemy.moveState === 'impact' || (stalker && enemy.huntState === 'impact')) {
-      ctx.save();
-      ctx.strokeStyle = '#ffcb81';
-      ctx.fillStyle = '#ff8b6140';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([12, 9]);
-      if (zones.length) {
-        zones.forEach(zone => {
-          if (zone.radius) {
-            ctx.beginPath();
-            ctx.arc(zone.x, zone.y, zone.radius, 0, 2 * Math.PI);
-            ctx.fill();
-            ctx.stroke();
-          } else {
-            ctx.fillRect(zone.x - zone.w / 2, zone.y - zone.h / 2, zone.w, zone.h);
-            ctx.strokeRect(zone.x - zone.w / 2, zone.y - zone.h / 2, zone.w, zone.h);
-          }
-        });
-      } else if (enemy.attack === 'fan' || enemy.attack === 'burst') {
-        ctx.translate(enemy.x, enemy.y);
-        ctx.beginPath();
-        if (enemy.attack === 'burst') ctx.arc(0, 0, enemy.r + 54, 0, 2 * Math.PI);
-        else {
-          ctx.moveTo(0, 0);
-          const spread = stalker ? (2 + enemy.phase) * .14 : .55;
-          ctx.arc(0, 0, 510, enemy.chargeAngle - spread, enemy.chargeAngle + spread);
-          ctx.closePath();
-        }
-        ctx.fill();
-        ctx.stroke();
-      } else if (windup) {
-        ctx.translate(enemy.x, enemy.y);
-        ctx.rotate(enemy.chargeAngle);
-        const range = stalker ? (1050 + enemy.phase * 75) * .67 : enemy.phase === 2 ? 702 : 754;
-        const halfWidth = enemy.r + 10;
-        ctx.fillRect(0, -halfWidth, range, halfWidth * 2);
-        ctx.strokeRect(0, -halfWidth, range, halfWidth * 2);
-      }
-      ctx.restore();
-    }
-    ctx.save();
-    ctx.translate(enemy.x, enemy.y);
-    ctx.rotate(windup ? enemy.chargeAngle : Math.atan2(game.player.y - enemy.y, game.player.x - enemy.x));
-    const r = enemy.r;
-    const articulated = stalker || enemy.phase > 1;
-    const color = windup ? '#ffd895' : stalker ? '#a688ff' : '#ff925e';
-    ctx.strokeStyle = color;
-    ctx.fillStyle = stalker ? '#221733' : '#35252c';
-    ctx.lineWidth = 4;
-    if (articulated) {
-      for (const side of [-1, 1]) for (const offset of [-.6, -.15, .3]) {
-        ctx.beginPath();
-        ctx.moveTo(offset * r, side * r * .38);
-        ctx.lineTo((offset - .15) * r, side * r * .82);
-        ctx.lineTo((offset + .3) * r, side * r * 1.12);
-        ctx.stroke();
-      }
-    }
-    ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.lineTo(r * .33, -r * .62);
-    ctx.lineTo(-r * .72, -r * .68);
-    ctx.lineTo(-r, 0);
-    ctx.lineTo(-r * .72, r * .68);
-    ctx.lineTo(r * .33, r * .62);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.fillRect(r * .25, -5, r * .45, 10);
-    ctx.restore();
-
-    ctx.save();
-    ctx.textAlign = 'center';
-    const barWidth = 150;
-    const barY = enemy.y - enemy.r - 25;
-    ctx.fillStyle = '#17131a';
-    ctx.fillRect(enemy.x - barWidth / 2, barY, barWidth, 7);
-    ctx.fillStyle = color;
-    ctx.fillRect(enemy.x - barWidth / 2, barY, barWidth * Math.max(0, enemy.hp / enemy.maxHp), 7);
-    ctx.strokeStyle = '#e0aaff';
-    ctx.strokeRect(enemy.x - barWidth / 2 - .5, barY - .5, barWidth + 1, 8);
-    ctx.fillStyle = '#f7e5c5';
-    ctx.font = 'bold 12px Space Mono';
-    ctx.fillText(stalker ? `${enemy.family} // PHASE ${enemy.phase} // ${enemy.huntState.toUpperCase()}` : `${enemy.family} // PHASE ${enemy.phase}`, enemy.x, barY - 8);
-    ctx.restore();
-  });
-
-  // 4. Void Walkers & Labels
-  game.enemies.filter(enemy => enemy.voidWalker).forEach(enemy => {
-    // Body & Visuals
-    ctx.save();
-    ctx.translate(enemy.x, enemy.y);
-
-    const baseColor = '#0e6b5c';
-    if (enemy.attackFlashTimer > 0) {
-      const glowColor = 'rgba(157, 78, 221, 0.34)';
-      const pulse = Math.sin(Date.now() * 0.012) * 6;
-      ctx.beginPath();
-      ctx.arc(0, 0, enemy.r + 14 + pulse, 0, Math.PI * 2);
-      ctx.fillStyle = glowColor;
-      ctx.fill();
-    }
-
-    ctx.beginPath();
-    ctx.arc(0, 0, enemy.r, 0, Math.PI * 2);
-    ctx.fillStyle = baseColor;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#408075';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, enemy.r * 0.35, 0, Math.PI * 2);
-    ctx.fillStyle = '#110022';
-    ctx.fill();
-    ctx.restore();
-
-    // Health Bar & Name Tag
-    ctx.save();
-    ctx.textAlign = 'center';
-
-    const barWidth = 36;
-    const barHeight = 4;
-    const barX = enemy.x - barWidth / 2;
-    const barY = enemy.y - enemy.r - 14;
-
-    // Label
-    ctx.fillStyle = '#f7e5c5';
-    ctx.font = 'bold 9px Space Mono';
-    ctx.fillText(`${enemy.family} // ${enemy.variant}`, enemy.x, barY - 4);
-
-    // Health Bar Background
-    ctx.fillStyle = '#17131a';
-    ctx.fillRect(barX, barY, barWidth, barHeight);
-
-    // Health Bar Fill
-    const hpRatio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));
-    ctx.fillStyle = '#9d4edd';
-    ctx.fillRect(barX, barY, barWidth * hpRatio, barHeight);
-
-    // Health Bar Border
-    ctx.strokeStyle = '#e0aaff';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(barX - 0.5, barY - 0.5, barWidth + 1, barHeight + 1);
-
-    ctx.restore();
-  });
-
-  // 5. Small Enemy Health Bars
-  game.enemies.forEach(enemy => {
-    if (enemy.maxHp > 1) return;
-    ctx.fillStyle = '#17131a';
-    ctx.fillRect(enemy.x - enemy.r, enemy.y - enemy.r - 9, enemy.r * 2, 3);
-    ctx.fillStyle = enemy.color;
-    ctx.fillRect(enemy.x - enemy.r, enemy.y - enemy.r - 9, enemy.r * 2 * Math.max(0, enemy.hp / Math.max(enemy.maxHp, 1)), 3);
-  });
-
-  game.enemies.forEach(enemy => {
-    if (!(enemy.burnTimer > 0) || enemy.defeated) return;
-    ctx.strokeStyle = '#ff865c';
-    ctx.lineWidth = 3;
-    ctx.globalAlpha = .8;
-    ctx.beginPath();
-    ctx.arc(enemy.x, enemy.y, enemy.r + 10, 0, Math.PI * 2);
-    ctx.stroke();
-  });
-  game.enemies.forEach(enemy => {
-    if (!(enemy.radiationTimer > 0) || enemy.defeated) return;
-    ctx.strokeStyle = '#ff263f';
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = .8;
-    ctx.beginPath();
-    ctx.arc(enemy.x, enemy.y, enemy.r + 14, 0, Math.PI * 2);
-    ctx.stroke();
-  });
-  ctx.globalAlpha = 1;
-
-  ctx.restore();
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const camX = game.camera.x - width / 2;
+  const camY = game.camera.y - height / 2;
+  const managerView = game.managerMode ? getManagerViewTransform() : null;
+  const view = window.FTHViewport.worldViewBounds(game.camera, width, height, managerView);
+  const transform = { camX, camY, view };
+  window.FTHEnemyRenderer.drawEnemies(ctx, game.enemies, game.player, transform, Boolean(game.epilogue.dungeon));
+  window.FTHEnemyRenderer.drawEnemyEffects(ctx, game, transform, settings.reducedEffects);
 }
-const baseDraw = draw;
-draw = function() { const radii = game.enemies.map(enemy => enemy.r); game.enemies.forEach(enemy => enemy.r = 0); baseDraw(); game.enemies.forEach((enemy, index) => enemy.r = radii[index]); renderEnemySystem();};
-function getSectorKey(sector) { return `sector-${sector}`; }
-function getVoidBiome() { return { name: 'THE VOID', color: '#0a4f44', dark: '#03040e', key: 'void', sector: sectorRegions.length + 1, animationKey: 'void', effects: { moveMultiplier: .82, damageMultiplier: 1, enemySpeedMultiplier: 1, fireCooldownMultiplier: 1, pulseCooldownMultiplier: 1, healthRegen: 0, salvageMultiplier: 1, hazard: { name: 'NO HAZARD', description: 'The Void is silent and empty.', damagePerSecond: 0, visual: null, zoneDamagePerSecond: 0 } } }; }
+function getSectorKey(sector) { return window.FTHBiomes.getSectorKey(sector); }
+function getVoidBiome() { return window.FTHBiomes.getRegionBiome(window.FTHBiomes.mapRadius + 1, 0); }
 function isInsideBeaconStation(x, y) { return Boolean(getBeaconStationAt(x, y)); }
 function getPlayerDamageMultiplier() {
   return getBiome(game.player.x, game.player.y).effects.playerDamageMultiplier || 1;
@@ -9006,59 +7185,11 @@ function addEnemy(enemy) {
 }
 function getBiome(x, y) {
   if (game.epilogue.dungeon && Math.abs(x - dungeonOrigin) < 3000) return getDungeonBiome();
-  const distance = Math.hypot(x, y);
-  if (distance < beaconRegionRadius) return { name: 'BEACON SANCTUARY', color: '#f9c779', dark: '#172d2d', key: 'sanctuary', sector: 0, animationKey: 'sanctuary', effects: { moveMultiplier: 1, damageMultiplier: 1, enemySpeedMultiplier: 1, fireCooldownMultiplier: 1, pulseCooldownMultiplier: 1, healthRegen: 0, salvageMultiplier: 1, hazard: { name: 'NO HAZARD', description: 'The beacon protects you from environmental hazards.', damagePerSecond: 0 } } };
-  if (distance > mapRadius) return getVoidBiome();
-  const angle = (Math.atan2(y, x) + Math.PI * 2) % (Math.PI * 2);
-  const index = Math.floor(angle / (Math.PI / 2));
-  const sector = getBiomeSector(distance);
-  const biome = sectorRegions[sector][index];
+  const biome = window.FTHBiomes.getRegionBiome(x, y);
   const beaconStation = getBeaconStationAt(x, y);
-  if (beaconStation) {
-    if (!beaconStation.repaired) {
-      return {
-        ...biome,
-        name: 'RUINED BEACON STATION',
-        color: '#f9c779',
-        dark: '#241b19',
-        key: `sector-${sector}-${index}`,
-        sectorKey: getSectorKey(sector),
-        sector: sector + 1,
-        animationKey: `biome-${index}`,
-        effects: biome.effects
-      };
-    }
-    const supportModules = beaconStation.modules.support || 0;
-    return {
-      ...biome,
-      name: 'BEACON STATION',
-      color: '#f9c779',
-      dark: '#17251f',
-      key: `beacon-${beaconStation.id}`,
-      sectorKey: getSectorKey(sector),
-      sector: sector + 1,
-      animationKey: 'sanctuary',
-      effects: {
-        ...biome.effects,
-        moveMultiplier: 1,
-        damageMultiplier: 1,
-        enemySpeedMultiplier: 1,
-        fireCooldownMultiplier: 1 / (1 + supportModules * .1),
-        pulseCooldownMultiplier: 1,
-        healthRegen: 1.5 + supportModules * 3 + (game.campaign.completed.includes(campaignFinaleId) ? 2 : 0),
-        playerDamageMultiplier: 1 + supportModules * .1,
-        salvageMultiplier: 1,
-        hazard: {
-          ...biome.effects.hazard,
-          name: 'BEACON PROTECTION',
-          description: 'This beacon station blocks the surrounding biome effects.',
-          damagePerSecond: 0,
-          zoneDamagePerSecond: 0
-        }
-      }
-    };
-  }
-  return { ...biome, key: `sector-${sector}-${index}`, sectorKey: getSectorKey(sector), sector: sector + 1, animationKey: `biome-${index}` };
+  return beaconStation
+    ? window.FTHBiomes.getStationBiome(biome, beaconStation, game.campaign.completed.includes(campaignFinaleId))
+    : biome;
 }
 function getDiscoveryKey(x, y) {
   const biome = getBiome(x, y);
@@ -9076,7 +7207,6 @@ function announceBiome(biome) {
 }
 function burst(x, y, amount, force) { for (let i = 0; i < amount; i++) game.sparks.push({ x, y, life: .45, vx: (Math.random() - .5) * force, vy: (Math.random() - .5) * force }); }
 function updateUI(distance, safe, biome) {
-  renderWorldEventHud();
   const sector = safe ? 0 : getBiomeSector(distance) + 1;
   const health = Math.max(0, Math.round(game.health));
   if (safe && bankInventory()) updateInventoryUI();
@@ -9084,7 +7214,6 @@ function updateUI(distance, safe, biome) {
   updateStationUI();
   ui.wave.textContent = String(sector).padStart(2, '0');
   ui.score.textContent = String(game.score).padStart(6, '0');
-  ui.ammo.textContent = getAmmoLabel();
   ui.health.style.width = `${health}%`;
   ui.healthValue.textContent = `${health}%`;
   ui.threats.textContent = String(game.enemies.length).padStart(2, '0');
@@ -9102,7 +7231,14 @@ function updateUI(distance, safe, biome) {
   else if (salvageSaveFailed && game.salvage) ui.objective.textContent = 'SALVAGE NOT BANKED // SAVE FAILED';
   else ui.objective.textContent = safe ? 'SANCTUARY // SALVAGE BANKED' : 'RETURN TO BEACON // SALVAGE';
 }
-function updateInventoryUI() { const armor = getArmorEffects(); ui.inventory.innerHTML = `<span class="inventory-title">ARMOR // ${armor.name || 'NONE'}</span><span class="inventory-title">CARRIED // VAULT</span>${resourceTypes.map(resource => `<span class="inventory-item" title="${resource.name}: carried / stored in sanctuary vault"><span>${resource.name}</span><strong>${game.inventory[resource.key]} / ${game.vault[resource.key] || 0}</strong></span>`).join('')}`; }
+let lastInventoryMarkup = null;
+function updateInventoryUI() {
+  const armor = getArmorEffects();
+  const markup = `<span class="inventory-title">ARMOR // ${armor.name || 'NONE'}</span><span class="inventory-title">CARRIED // VAULT</span>${resourceTypes.map(resource => `<span class="inventory-item" title="${resource.name}: carried / stored in sanctuary vault"><span>${resource.name}</span><strong>${game.inventory[resource.key]} / ${game.vault[resource.key] || 0}</strong></span>`).join('')}`;
+  if (markup === lastInventoryMarkup) return;
+  ui.inventory.innerHTML = markup;
+  lastInventoryMarkup = markup;
+}
 function end() { game.active = false; renderWorldEventHud(); game.high = Math.max(game.high, game.score); writeLegacyValue('horde-high', game.high); writeLegacyValue('horde-salvage', game.banked + game.salvage); writeLegacyValue('horde-relics', game.relics); writeLegacyValue('horde-atlas-crystals', game.atlasCrystals); ui.final.textContent = String(game.score).padStart(6, '0'); ui.high.textContent = String(game.high).padStart(6, '0'); ui.over.classList.remove('hidden'); }
 function drawVoidBatarProjectile(bullet) {
   ctx.save();
@@ -9299,47 +7435,61 @@ function draw() {
 
   const camX = game.camera.x - w / 2,
     camY = game.camera.y - h / 2;
+  const managerView = game.managerMode ? getManagerViewTransform() : null;
+  const worldView = window.FTHViewport.worldViewBounds(game.camera, w, h, managerView);
 
   ctx.save();
   ctx.translate(-camX, -camY);
 
   if (game.epilogue.dungeon) drawDungeonRoom();
   else {
-  // Grid
-  ctx.strokeStyle = `${biome.color}18`;
-  for (let x = -mapRadius; x < mapRadius; x += 160) {
-    ctx.beginPath();
-    ctx.moveTo(x, -mapRadius);
-    ctx.lineTo(x, mapRadius);
-    ctx.stroke();
-  }
-  for (let y = -mapRadius; y < mapRadius; y += 160) {
-    ctx.beginPath();
-    ctx.moveTo(-mapRadius, y);
-    ctx.lineTo(mapRadius, y);
-    ctx.stroke();
-  }
+    // Grid
+    ctx.strokeStyle = `${biome.color}18`;
+    const minX = Math.max(-mapRadius, worldView.left);
+    const maxX = Math.min(mapRadius, worldView.right);
+    const minY = Math.max(-mapRadius, worldView.top);
+    const maxY = Math.min(mapRadius, worldView.bottom);
+    for (let x = -mapRadius + Math.ceil((minX + mapRadius) / 160) * 160; x <= maxX; x += 160) {
+      const extent = Math.sqrt(mapRadius ** 2 - x ** 2);
+      const top = Math.max(minY, -extent);
+      const bottom = Math.min(maxY, extent);
+      if (top > bottom) continue;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+      ctx.stroke();
+    }
+    for (let y = -mapRadius + Math.ceil((minY + mapRadius) / 160) * 160; y <= maxY; y += 160) {
+      const extent = Math.sqrt(mapRadius ** 2 - y ** 2);
+      const left = Math.max(minX, -extent);
+      const right = Math.min(maxX, extent);
+      if (left > right) continue;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
+    }
 
-  // Beacon Rings
-  [beaconRegionRadius, ...biomeBoundaries].forEach((radius, i) => {
-    ctx.strokeStyle = i === 0 ? '#f9c77999' : `${biome.color}28`;
+    // Beacon Rings
+    [beaconRegionRadius, ...biomeBoundaries].forEach((radius, i) => {
+      ctx.strokeStyle = i === 0 ? '#f9c77999' : `${biome.color}28`;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    // Cardinal Lines
     ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.stroke();
-  });
-
-  // Cardinal Lines
-  ctx.setLineDash([]);
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = `${biome.color}55`;
-  [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach(angle => {
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(angle) * mapRadius, Math.sin(angle) * mapRadius);
-    ctx.stroke();
-  });
-  ctx.setLineDash([]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = `${biome.color}55`;
+    [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach(angle => {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(angle) * mapRadius, Math.sin(angle) * mapRadius);
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
   }
 
   // Nodes (Relics & Gems)
@@ -9459,24 +7609,6 @@ function draw() {
       ctx.fill();
     });
   }
-
-  // Enemies
-  game.enemies.filter(e => !e.voidStalker).forEach(e => {
-    ctx.save();
-    ctx.translate(e.x, e.y);
-    ctx.rotate(Math.atan2(game.player.y - e.y, game.player.x - e.x));
-    
-    ctx.fillStyle = e.color || biome.color; 
-    
-    ctx.beginPath();
-    ctx.moveTo(e.r + 4, 0);
-    ctx.lineTo(-e.r, -e.r);
-    ctx.lineTo(-e.r * .55, 0);
-    ctx.lineTo(-e.r, e.r);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  });
 
   // Center Beacon Station
   ctx.strokeStyle = '#f9c779';

@@ -112,7 +112,14 @@
           <div class="how-to-play hidden" id="change-log" role="region" aria-labelledby="change-log-title">
             <h2 class="save-slots-title menu-info-title" id="change-log-title" tabindex="-1">CHANGE LOG</h2>
             <div class="how-to-play-content" tabindex="0" role="region" aria-label="Update notes">
-              <h3>LATEST UPDATE: MOBILE CONTROLS &amp; SANCTUARY FIXES</h3>
+              <h3>LATEST UPDATE: GAMEPLAY STABILITY &amp; MODULES</h3>
+              <ul>
+                <li><b>Quest and save reliability:</b> Legacy quest progress and offer state now survive save/load and repeated saves.</li>
+                <li><b>NPC interaction checks:</b> Quest and Armourer actions require an active conversation while you are still near the correct contact.</li>
+                <li><b>Rendering and run stability:</b> New runs refresh their HUD, off-screen hazards and NPCs are skipped, and mobile landscape frames avoid drawing the hidden map.</li>
+                <li><b>Source organization:</b> JavaScript is grouped into responsibility-based folders while keeping direct browser startup and existing save data.</li>
+              </ul>
+              <h3>PREVIOUS UPDATE: MOBILE CONTROLS &amp; SANCTUARY FIXES</h3>
               <ul>
                 <li><b>Choose your controls:</b> Select Mobile or PC each time the page opens. This choice is not saved in browser storage.</li>
                 <li><b>Dual-stick mobile play:</b> Move with the left joystick and aim and fire with the right. Release the aim stick to stop firing.</li>
@@ -121,7 +128,7 @@
                 <li><b>Sanctuary NPCs:</b> Individual homes and patrol routes, continuous wander cycles, and separated positions kept inside the sanctuary. Conversation lines stay stable while a dialogue is open.</li>
                 <li><b>Quest maintenance:</b> Shared offer refresh and abandonment handling, quest metadata and save normalization, and a dedicated Armourer contract tier.</li>
               </ul>
-              <h3>PREVIOUS UPDATE: THE LAST SIGNAL</h3>
+              <h3>EARLIER UPDATE: THE LAST SIGNAL</h3>
               <ul>
                 <li><b>Sanctuary rebuilding:</b> Five projects with two visible stages, NPC services, medkit savings, Scout signal leads, Archivist research and trophy displays, and paid multi-weapon resupply orders.</li>
                 <li><b>Weapon modifications:</b> Two slots per weapon, 13 compatible handling and specialization options with explicit trade-offs, deterministic research plans, free installation at the Mechanic, and ammo-conserving magazine changes. All progression is per save.</li>
@@ -320,6 +327,24 @@
       <div class="objective"><span id="objective-text">LEAVE THE BEACON</span> <b id="threat-count">00</b></div>
     </footer>
   </main>
-  <script src="game.js"></script>
+  <script src="src/combat/enemy-catalog.js"></script>
+  <script src="src/rendering/viewport.js"></script>
+  <script src="src/world/biomes.js"></script>
+  <script src="src/combat/equipment.js"></script>
+  <script src="src/progression/quest-model.js"></script>
+  <script src="src/progression/campaign.js"></script>
+  <script src="src/progression/journal-model.js"></script>
+  <script src="src/world/npc-schedule.js"></script>
+  <script src="src/geometry/collision-geometry.js"></script>
+  <script src="src/geometry/spatial-grid.js"></script>
+  <script src="src/persistence/save-codec.js"></script>
+  <script src="src/persistence/save-storage.js"></script>
+  <script src="src/input/touch-controls.js"></script>
+  <script src="src/diagnostics/performance-benchmark.js"></script>
+  <script src="src/rendering/enemy-renderer.js"></script>
+  <script src="src/world/world-events.js"></script>
+  <script src="src/dungeon/dungeon-state.js"></script>
+  <script src="src/dungeon/foreman-state.js"></script>
+  <script src="src/game.js"></script>
 </body>
 </html>

@@ -2,6 +2,8 @@
 
 Open `index.html` directly in a browser to play the game.
 
+The game continues to use classic browser scripts, with its support modules loaded in dependency order before [src/game.js](./src/game.js). JavaScript is grouped by responsibility under [src/](./src/); see the [source layout](#source-layout) for each module's role. The game retains responsibility for coordinating live-world side effects, rewards, and UI.
+
 Open **How to Play** from the main menu for a guide to controls, campaign progression, and backups. **Change Log** lists the latest additions and gameplay fixes without revealing the story ending.
 
 Choose **Mobile** or **PC** on each page launch; this choice is not stored. Mobile controls use landscape orientation (16:9 and wider screens), with a left movement joystick and a right aim-and-fire joystick. Portrait orientation shows a rotate-device screen and freezes the run, including crafting and timers. Rotating back restores the previous play or pause state with both sticks released.
@@ -24,7 +26,7 @@ Only weapon and armor recipes require blueprints. Earn permanent Armourer reputa
 
 Ammo storage counts full clips, not individual rounds. Crafting a Minigun Belt costs 4 steel and 2 fuel and produces one 100-round reload. The Hazmat Suit blocks radioactive environmental damage, auras, and bombardment, and prevents radioactive blindness.
 
-For balancing in [game.js](./game.js), edit `blueprintTierCosts` for reputation thresholds, `getBlueprintSalvageCost()` for prices, and `createArmorerContract()` for repeatable quest scaling. Prices start at 10 salvage and add 1.5 times the reputation threshold, rounded up to the next multiple of five. Armourer contracts start at 90 seconds, 25 reputation, and 35 salvage; each completion adds 30 seconds, 5 reputation, and 10 salvage to the next contract.
+For balancing, edit `blueprintTierCosts` and `getBlueprintSalvageCost()` in [equipment.js](./src/combat/equipment.js) for reputation thresholds and prices, and `createArmorerContract()` in [quest-model.js](./src/progression/quest-model.js) for repeatable quest scaling. Prices start at 10 salvage and add 1.5 times the reputation threshold, rounded up to the next multiple of five. Armourer contracts start at 90 seconds, 25 reputation, and 35 salvage; each completion adds 30 seconds, 5 reputation, and 10 salvage to the next contract.
 
 Saves retain existing equipment, reputation, and blueprints; owning a weapon does not automatically grant its blueprint. Legacy timed quests without a saved gameplay timer restart their time allowance on migration. Legacy saves that omitted Void enemy health restore those enemies at maximum health because their previous HP cannot be recovered.
 
@@ -142,4 +144,34 @@ For an offline backup, open **Load Save** and choose **Export** beside a slot or
 
 Use **Load Save → Import Save File** to preview a backup. Imports prefer empty slots; for a single save, you can choose its destination. If a replacement is needed, the preview lists the affected slots and offers to back them up before you confirm. Unrelated slots are left alone, and importing never automatically launches a run. Backups contain slot data only, not browser-wide scores or settings. Only supported `.hordesave` files up to 50 MiB are accepted.
 
-Run regression tests with `node --test tests/game.test.cjs` and check syntax with `node --check game.js`. The tests use a lightweight DOM/Canvas stub; they do not replace browser playtesting.
+## Source layout
+
+[index.html](./index.html) is still the page you open to play. [styles.css](./styles.css) owns the page layout and visual styling. All JavaScript lives under [src/](./src/):
+
+| Folder | Module | Responsibility |
+| --- | --- | --- |
+| `src/` | [game.js](./src/game.js) | Main controller: starts and restores runs, handles UI and keyboard/mouse actions, runs the update/draw loop, and connects the support modules to live gameplay. |
+| `src/world/` | [biomes.js](./src/world/biomes.js) | Defines world regions and hazards, generates seeded biome conditions, and resolves region, beacon, and dungeon-room environments. |
+| `src/world/` | [npc-schedule.js](./src/world/npc-schedule.js) | Calculates Sanctuary NPC patrol, social, and wandering positions; separates overlapping NPCs and keeps them inside Sanctuary. |
+| `src/world/` | [world-events.js](./src/world/world-events.js) | Manages optional encounter discovery, activation, timers, queued waves, completion/abandonment, reward amounts, and saved-state validation. |
+| `src/combat/` | [enemy-catalog.js](./src/combat/enemy-catalog.js) | Shared enemy family/variant definitions, mini-boss ability identifiers, and combat-effect sizes and constants. |
+| `src/combat/` | [equipment.js](./src/combat/equipment.js) | Weapon, armor, ammo, resource, and recipe catalogs; blueprint costs; weapon-mod compatibility and derived stats; armor hazard protection. |
+| `src/progression/` | [quest-model.js](./src/progression/quest-model.js) | Optional NPC quests, bounties, and Armourer contracts: offers, acceptance, progress counters, timers, rewards, and save migration. |
+| `src/progression/` | [campaign.js](./src/progression/campaign.js) | Main-story mission definitions and ordering, objective targets, completion checks, and campaign save validation/migration. |
+| `src/progression/` | [journal-model.js](./src/progression/journal-model.js) | Enemy journal descriptions and IDs, encounter/discovery records, and validation/migration of saved journal progress. |
+| `src/dungeon/` | [dungeon-state.js](./src/dungeon/dungeon-state.js) | Facility room layouts, transitions, door locks, relay-puzzle progress, cleared rooms, safe checkpoints, and suspended overworld state. |
+| `src/dungeon/` | [foreman-state.js](./src/dungeon/foreman-state.js) | Foreman boss phases, attack selection and timing, attack effects, reinforcement waves, and first-clear state. |
+| `src/rendering/` | [enemy-renderer.js](./src/rendering/enemy-renderer.js) | Draws enemies, bosses, status visuals, and enemy attack effects on Canvas, including off-screen culling. It does not resolve combat damage. |
+| `src/rendering/` | [viewport.js](./src/rendering/viewport.js) | Computes visible world bounds, checks whether objects are visible, and calculates Manager-view scaling and positioning. |
+| `src/geometry/` | [collision-geometry.js](./src/geometry/collision-geometry.js) | Shared distance and swept-projectile intersection math, so fast shots can hit between frames. |
+| `src/geometry/` | [spatial-grid.js](./src/geometry/spatial-grid.js) | Groups enemies into cells to narrow the candidates for collision checks along a shot's path; it does not calculate the final hit itself. |
+| `src/persistence/` | [save-codec.js](./src/persistence/save-codec.js) | Converts game state to/from save text while preserving shared/cyclic references, Sets, special numbers, and sparse arrays. |
+| `src/persistence/` | [save-storage.js](./src/persistence/save-storage.js) | Reads and writes browser save slots, coordinates writes, checks revisions and stored data, and supports localStorage/IndexedDB storage paths. |
+| `src/input/` | [touch-controls.js](./src/input/touch-controls.js) | Mobile movement and aiming joysticks, pointer tracking, dead zones, touch-action buttons, and input resets. |
+| `src/diagnostics/` | [performance-benchmark.js](./src/diagnostics/performance-benchmark.js) | Collects active-frame FPS, average frame duration, and 95th-percentile frame duration for diagnostics. |
+
+These are classic support scripts, not ES-module imports. They expose `window.FTH...` APIs and load in the explicit order in [index.html](./index.html), with [src/game.js](./src/game.js) last. Keep that dependency order when adding or moving scripts; no bundler or development server is required. The [test harness](./tests/game.test.cjs) reads the script paths from the page and evaluates them in the same order.
+
+## Testing
+
+Run regression tests with `node --test tests/game.test.cjs` and check the main script's syntax with `node --check src/game.js`. The tests use a lightweight DOM/Canvas stub; they do not replace browser playtesting.
